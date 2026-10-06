@@ -171,7 +171,7 @@ Worlds and mod-manager profiles using the same Valheim save-data root share this
 
 ## Mod API
 
-`ClanApi.ApiVersion` is `5`. Server-side integrations can query authoritative primary and Guest memberships with `ResolveMemberships`, query ward access with `ResolveWardAuthorization`, and invalidate cached results through `RegistryRevision` and `RegistryChanged`.
+`ClanApi.ApiVersion` is `6`. Server-side integrations can query authoritative primary and Guest memberships with `ResolveMemberships`, query ward access with `ResolveWardAuthorization`, and invalidate cached results through `RegistryRevision` and `RegistryChanged`.
 
 Fail closed when either lookup returns `Unavailable`.
 
@@ -185,3 +185,16 @@ Action<string, long, string, string, string, string>
 It fires once on the authoritative dedicated server or local host after identity, membership, text, and rate-limit checks accept a clan message, before delivery to clan members. It does not fire on receiving clients or for rejected/rate-limited messages. Subscribe once, unsubscribe when your integration stops, and keep handlers quick. Nonfatal subscriber failures are isolated from other handlers and chat delivery; diagnostics never include message content.
 
 This additive event enables optional server-side logging integrations such as ServerManager. Clan remains standalone and does not require ServerManager. Clan chat remains private to its clan recipients, but an installed server-side integration can record accepted messages in the server's local logs. The event itself does not log content or create a public chat relay.
+
+API v6 adds optional receiving-client formatting through `ClientChatFormatting`:
+
+```csharp
+Action<string, long, string, Action<string>>
+// clanId, senderRoutedPeerId, sanitizedBody, replaceBody
+```
+
+The server supplies the authenticated routed peer ID; it is **not** the persistent character player ID used by `ServerChatAccepted`. Formatting runs once before a received line enters the dock history. Each subscriber receives the original sanitized body. Call `replaceBody` synchronously with bounded rich text owned by your integration; invalid/late replacements and nonfatal subscriber failures retain the readable line. With multiple valid replacements, the last subscriber wins. Subscribe once and unsubscribe when the integration stops. Existing server events and delivery policy are unchanged.
+
+`ChatClanId` exposes the synchronized effective clan. `CanShareChatWithPeer(clanId, routedPeerId)` checks that client's current online roster using platform/character identity, including Guest precedence. It is a replicated client check and can lag a server-side membership change; it is not an authoritative server query or a recall mechanism for already delivered data.
+
+InventorySlots uses this optional API for hover item tooltips and middle-click pinning in Clan chat. Neither mod requires the other. Clan without the integration displays the readable item label. **Server and clients must update Clan together:** the authenticated chat identity uses RPC protocol v14, which is not wire-compatible with v13. The save format is unchanged.

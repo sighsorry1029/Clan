@@ -190,7 +190,8 @@ internal static partial class ClanRegistry
                     ClanRequestType.SendClanChat => SendClanChat(
                         actor,
                         request.ClanId,
-                        request.Message),
+                        request.Message,
+                        peer),
                     ClanRequestType.SendClanPing => SendClanPing(
                         actor,
                         request.ClanId,
@@ -2026,7 +2027,8 @@ internal static partial class ClanRegistry
     private static string SendClanChat(
         ClanPlayerRef actor,
         string requestedClanId,
-        string requestedMessage)
+        string requestedMessage,
+        ZNetPeer? peer)
     {
         ClanState? clan = FindEffectiveClan(actor, requestedClanId);
         if (clan == null ||
@@ -2050,12 +2052,15 @@ internal static partial class ClanRegistry
 
         member.LastClanChatTime = now;
         string acceptedClanId = clan.ClanId;
+        // HandleRequest already authenticated this peer/host character. Capture the
+        // routed identity before integration callbacks can change registry state.
+        long senderPeerId = peer?.m_uid ?? ZNet.GetUID();
         ClanApi.NotifyServerChatAccepted(actor, acceptedClanId, clan.Name, message);
         // A subscriber can synchronously replace the registry. Deliver to the current
         // members of the accepted clan, even if the sender changed clans in the callback.
         if (ClansById.TryGetValue(acceptedClanId, out ClanState currentClan))
         {
-            ClanRpc.BroadcastChat(currentClan, actor.Name, message);
+            ClanRpc.BroadcastChat(currentClan, actor.Name, message, senderPeerId);
         }
         return "";
     }

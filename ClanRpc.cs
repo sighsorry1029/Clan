@@ -35,7 +35,7 @@ internal static class ClanRpc
     private const int MutationBudgetPruneThreshold = 256;
     private const int InitialSnapshotRetryCount = 20;
     private const float InitialSnapshotRetryIntervalSeconds = 0.5f;
-    private const string ProtocolVersion = "v13";
+    private const string ProtocolVersion = "v14";
     private static readonly string DirectoryTruncatedStatus =
         ClanLocalization.EncodeStatus("clan_status_directory_truncated");
 
@@ -73,7 +73,21 @@ internal static class ClanRpc
     public static event Action<ClanHudSnapshot>? HudSnapshotChanged;
     public static event Action<ClanDirectorySnapshot>? DirectoryChanged;
     public static event Action<string>? StatusReceived;
-    public static event Action<string, string>? ChatReceived;
+    internal readonly struct ChatMessage
+    {
+        internal readonly string ClanId, SenderName, Text;
+        internal readonly long SenderPeerId;
+
+        internal ChatMessage(string clanId, long senderPeerId, string senderName, string text)
+        {
+            ClanId = clanId;
+            SenderPeerId = senderPeerId;
+            SenderName = senderName;
+            Text = text;
+        }
+    }
+
+    public static event Action<ChatMessage>? ChatReceived;
 
     public static bool Send(ClanRequest request)
     {
@@ -431,12 +445,13 @@ internal static class ClanRpc
         return response;
     }
 
-    public static void BroadcastChat(ClanState clan, string senderName, string message)
+    public static void BroadcastChat(ClanState clan, string senderName, string message, long senderPeerId)
     {
         Dictionary<string, ZNetPeer> peers = BuildPeerLookup();
         ZPackage response = new();
         response.Write((int)ClanResponseType.Chat);
         ClanDataRules.WriteClanId(response, clan.ClanId);
+        response.Write(senderPeerId);
         ClanDataRules.WritePlayerName(response, senderName, "chat sender");
         ClanDataRules.WriteText(
             response,
@@ -562,6 +577,8 @@ internal static class ClanRpc
 
     private static void ClientHandleResponse(ZRpc rpc, ZPackage package)
     {
+        ZNet? net = ZNet.instance;
+        if (net == null || net.IsServer() || rpc != net.GetServerPeer()?.m_rpc) return;
         TryHandleResponsePackage(package);
     }
 
@@ -644,6 +661,8 @@ internal static class ClanRpc
                     break;
                 case ClanResponseType.Chat:
                     string chatClanId = ClanDataRules.ReadClanId(package, "chat clan id");
+                    long senderPeerId = package.ReadLong();
+                    if (senderPeerId == 0) throw new InvalidDataException("Missing clan chat sender identity.");
                     string senderName = ClanDataRules.ReadText(
                         package,
                         ClanDataRules.MaxPlayerNameLength,
@@ -659,7 +678,7 @@ internal static class ClanRpc
                             chatClanId,
                             CurrentSnapshot.ClanId))
                     {
-                        Publish(ChatReceived, senderName, message, "chat");
+                        Publish(ChatReceived, new ChatMessage(chatClanId, senderPeerId, senderName, message), "chat");
                     }
                     break;
                 case ClanResponseType.MapPing:

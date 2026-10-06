@@ -1,6 +1,6 @@
 #requires -Version 7.0
 <#
-Source-linked smoke tests for Clan API v5. Production notifier, acceptance, text
+Source-linked smoke tests for Clan API v6. Production notifier, acceptance, text
 validation, broadcast recipient filtering, registry index replacement, and local-host
 send methods are compiled unchanged with minimal game dependency stubs. Full rename
 persistence and identity/dispatch/disposal boundaries are checked only in source.
@@ -49,6 +49,9 @@ $eventDeclaration = [regex]::Match(
 if (!$eventDeclaration) { throw 'ServerChatAccepted public event signature changed.' }
 $notify = Get-SourceBlock $apiSource 'internal static void NotifyServerChatAccepted('
 $nonfatal = Get-SourceBlock $apiSource 'private static bool IsNonFatalChatSubscriberException('
+$formatClientChat = Get-SourceBlock $apiSource 'internal static string FormatClientChat('
+$canShareChat = Get-SourceBlock $apiSource 'public static bool CanShareChatWithPeer('
+$receiveResponse = Get-SourceBlock $rpcSource 'private static void ClientHandleResponse('
 $sendChat = Get-SourceBlock $registrySource 'private static string SendClanChat('
 $sendRequest = Get-SourceBlock $rpcSource 'public static bool Send(ClanRequest request)'
 $broadcastChat = Get-SourceBlock $rpcSource 'public static void BroadcastChat('
@@ -83,10 +86,16 @@ Assert-SourceOrder $sendChat @(
     'now - member.LastClanChatTime < ClanChatInterval',
     'return "";',
     'member.LastClanChatTime = now;',
+    'long senderPeerId = peer?.m_uid ?? ZNet.GetUID();',
     'ClanApi.NotifyServerChatAccepted(',
     'ClanRpc.BroadcastChat(') 'validate, accept, notify, deliver'
 Assert-SourceOrder (Get-SourceBlock $apiSource 'internal static void Dispose()') @(
-    'ServerChatAccepted = null;', 'if (!_initialized)') 'unconditional subscription cleanup'
+    'ServerChatAccepted = null;', 'ClientChatFormatting = null;', 'if (!_initialized)') 'unconditional subscription cleanup'
+Assert-SourceOrder $rpcSource @(
+    'case ClanResponseType.Chat:', 'long senderPeerId = package.ReadLong();',
+    'if (senderPeerId == 0)', 'RequirePackageConsumed(package);',
+    'chatClanId,', 'CurrentSnapshot.ClanId)',
+    'new ChatMessage(chatClanId, senderPeerId, senderName, message)') 'validate identity and clan before display'
 if ([regex]::Matches($registrySource, 'ClanApi\.NotifyServerChatAccepted\(').Count -ne 1) {
     throw 'Accepted chat must have exactly one registry event emission site.'
 }
@@ -154,15 +163,35 @@ namespace $testNamespace
         public bool Server;
         public bool IsServer() => Server;
         public ZRpc? GetServerRPC() => null;
+        public static long GetUID() => 9988;
+        internal ZNetPeer ServerPeer = new();
+        public ZNetPeer GetServerPeer() => ServerPeer;
+        public readonly List<PlayerInfo> Players = new();
+        public List<PlayerInfo> GetPlayerList() => Players;
+        public struct PlayerInfo { public CharacterId m_characterID; public ClanPlayerRef Exact, Fallback; }
+    }
+    internal struct CharacterId { public long UserID; public bool IsNone() => UserID == 0; }
+    internal sealed class ClanClientSnapshot
+    {
+        public string ClanId = "";
+        public readonly List<ClanPlayerSummary> Roster = new();
+    }
+    internal sealed class ClanPlayerSummary { public string Id = ""; public bool IsOnline; }
+    internal static class ClanIdentity
+    {
+        public static ClanPlayerRef FromPlayerInfo(ZNet.PlayerInfo info) => info.Exact;
+        public static bool TryMatchRosterPlayer(ZNet.PlayerInfo info, IReadOnlyList<ClanPlayerSummary> roster, out ClanPlayerRef player)
+        { player = info.Fallback; return player.IsValid; }
     }
     internal sealed class ZRpc { public void Invoke(string name, ZPackage package) { } }
-    internal sealed class ZNetPeer { }
+    internal sealed class ZNetPeer { public long m_uid = 6677; public ZRpc m_rpc = new(); }
     internal enum ClanResponseType { Chat = 1 }
     internal sealed class ZPackage
     {
         public ClanRequest? Request;
         public readonly List<object> Values = new();
         public void Write(int value) => Values.Add(value);
+        public void Write(long value) => Values.Add(value);
         public void Write(string value) => Values.Add(value);
         public void SetPos(int value) { }
     }
@@ -193,7 +222,11 @@ namespace $testNamespace
         $eventDeclaration
         $notify
         $nonfatal
-        internal static void ResetSmokeSubscribers() => ServerChatAccepted = null;
+        public static event Action<string, long, string, Action<string>>? ClientChatFormatting;
+        public static string ChatClanId = "";
+        $formatClientChat
+        $canShareChat
+        internal static void ResetSmokeSubscribers() { ServerChatAccepted = null; ClientChatFormatting = null; }
     }
     internal static class ClanRegistry
     {
@@ -229,14 +262,14 @@ namespace $testNamespace
             SwapState(candidate);
         }
         $sendChat
-        internal static string Submit(ClanPlayerRef actor, string clanId, string message) =>
-            SendClanChat(actor, clanId, message);
+        internal static string Submit(ClanPlayerRef actor, string clanId, string message, ZNetPeer? peer = null) =>
+            SendClanChat(actor, clanId, message, peer);
         // Stub the large registry dispatcher; its real identity/order boundary is checked above.
         internal static void HandleRequest(object? peer, ClanRequest request)
         {
             if (peer != null) throw new Exception("Expected local-host dispatch");
             LocalDispatchCount++;
-            SendClanChat(Actor, request.ClanId, request.Message);
+            SendClanChat(Actor, request.ClanId, request.Message, null);
         }
     }
     internal static class ClanRpc
@@ -247,6 +280,11 @@ namespace $testNamespace
         internal static bool ThrowOnBroadcast;
         internal static readonly List<string> Recipients = new();
         internal static readonly List<ZPackage> Deliveries = new();
+        public static ClanClientSnapshot CurrentSnapshot = new();
+        internal static int Received;
+        $receiveResponse
+        private static void TryHandleResponsePackage(ZPackage package) { Received++; }
+        internal static void Receive(ZRpc rpc) => ClientHandleResponse(rpc, new ZPackage());
         $broadcastChat
         private static Dictionary<string, ZNetPeer> BuildPeerLookup()
         {
@@ -386,7 +424,7 @@ namespace $testNamespace
                   ClanRpc.Recipients.Contains(ClanRegistry.Actor.Id) && ClanRpc.Recipients.Contains(other.Id),
                   "Reentrant registry replacement must deliver once to every current effective member");
             Check(ClanRpc.Deliveries.All(package => (string)package.Values[1] == clan.ClanId &&
-                  (string)package.Values[3] == "rename during acceptance"),
+                  (long)package.Values[2] == 9988 && (string)package.Values[4] == "rename during acceptance"),
                   "Reentrant rename must preserve accepted clan ID and message payload");
 
             clan = Reset();
@@ -456,6 +494,67 @@ namespace $testNamespace
             try { ClanRegistry.Submit(ClanRegistry.Actor, clan.ClanId, "accepted before delivery failure"); }
             catch (InvalidOperationException) { deliveryFailed = true; }
             Check(deliveryFailed && calls == 1, "Accepted event must be independent of later delivery failure");
+            clan = Reset();
+            ZNetPeer remote = new();
+            ClanApi.ServerChatAccepted += (_, _, _, _, _, _) => remote.m_uid = 55;
+            ClanRegistry.Submit(ClanRegistry.Actor, clan.ClanId, "remote identity", remote);
+            Check((long)ClanRpc.Deliveries[0].Values[2] == 6677, "Capture authenticated routed ID before reentrant subscribers, not persistent character ID");
+
+            clan = Reset();
+            ClanApi.ChatClanId = clan.ClanId;
+            Action<string>? late = null;
+            string original = "[Hammer #IS:0123456789abcdef]";
+            ClanApi.ClientChatFormatting += (_, _, _, set) => { set("bad"); throw new InvalidOperationException(); };
+            ClanApi.ClientChatFormatting += (id, uid, body, set) =>
+            { Check(id == clan.ClanId && uid == 6677 && body == original, "Immutable sanitized body and authenticated sender"); late = set; set("rich"); };
+            string formatted = ClanApi.FormatClientChat(clan.ClanId, 6677, original);
+            late!("too late");
+            Check(formatted == "rich", "Throwing formatter rolls back; later formatter works; setter expires");
+            Check(ClanApi.FormatClientChat("another clan", 6677, original) == original &&
+                ClanApi.FormatClientChat(clan.ClanId, 0, original) == original, "Unscoped/unidentified lines do not invoke integration");
+            ClanApi.ResetSmokeSubscribers();
+            ClanApi.ClientChatFormatting += (_, _, _, set) => { set(new string('x', 8193)); set(null!); };
+            Check(ClanApi.FormatClientChat(clan.ClanId, 6677, original) == original, "Invalid formatter output preserves readable chat");
+            ClanApi.ResetSmokeSubscribers();
+            int formatDepth = 0;
+            ClanApi.ClientChatFormatting += (_, _, body, set) =>
+            {
+                if (formatDepth++ == 0) { set("outer"); Check(ClanApi.FormatClientChat(clan.ClanId, 6677, "inner") == "inner rich", "Nested format independent"); }
+                else set("inner rich");
+                formatDepth--;
+            };
+            Check(ClanApi.FormatClientChat(clan.ClanId, 6677, original) == "outer", "Nested setters preserve outer replacement");
+
+            ClanRpc.CurrentSnapshot = new ClanClientSnapshot { ClanId = clan.ClanId };
+            ClanRpc.CurrentSnapshot.Roster.Add(new ClanPlayerSummary { Id = ClanRegistry.Actor.Id, IsOnline = true });
+            ZNet.PlayerInfo playerInfo = new() { m_characterID = new CharacterId { UserID = 6677 }, Exact = ClanRegistry.Actor, Fallback = ClanRegistry.Actor };
+            ZNet.instance!.Players.Add(playerInfo);
+            Check(ClanApi.CanShareChatWithPeer(clan.ClanId, 6677), "Same online effective member may request");
+            ClanRpc.CurrentSnapshot.Roster[0].IsOnline = false;
+            Check(!ClanApi.CanShareChatWithPeer(clan.ClanId, 6677), "Guest elsewhere/offline member rejected");
+            ClanRpc.CurrentSnapshot.Roster[0].IsOnline = true;
+            playerInfo.Exact = new ClanPlayerRef(ClanRegistry.Actor.PlatformId, 9999, ClanRegistry.Actor.Name);
+            ZNet.instance.Players[0] = playerInfo;
+            Check(!ClanApi.CanShareChatWithPeer(clan.ClanId, 6677), "Known wrong character cannot inherit same-platform fallback");
+            playerInfo.Exact = default;
+            ZNet.instance.Players[0] = playerInfo;
+            Check(ClanApi.CanShareChatWithPeer(clan.ClanId, 6677), "Unloaded ZDO may use identity helper's unambiguous fallback");
+            playerInfo.Fallback = default;
+            ZNet.instance.Players[0] = playerInfo;
+            Check(!ClanApi.CanShareChatWithPeer(clan.ClanId, 6677), "Unresolved or ambiguous fallback rejected");
+            playerInfo.Exact = ClanRegistry.Actor;
+            ZNet.instance.Players[0] = playerInfo;
+            ClanRpc.CurrentSnapshot.ClanId = "different";
+            Check(!ClanApi.CanShareChatWithPeer(clan.ClanId, 6677) && !ClanApi.CanShareChatWithPeer(null!, 6677), "Snapshot mismatch/null scope fail closed");
+            ClanRpc.Received = 0;
+            ZNet.instance.Server = false;
+            ClanRpc.Receive(new ZRpc());
+            Check(ClanRpc.Received == 0, "Foreign RPC cannot attest chat identity");
+            ClanRpc.Receive(ZNet.instance.ServerPeer.m_rpc);
+            Check(ClanRpc.Received == 1, "Current server response accepted");
+            ZNet.instance.Server = true;
+            ClanRpc.Receive(ZNet.instance.ServerPeer.m_rpc);
+            Check(ClanRpc.Received == 1, "Host network peer cannot impersonate local direct response");
             return "PASS: " + _checks + " source-linked runtime checks; identity, dispatch, emission-site, and disposal source contracts passed.";
         }
     }

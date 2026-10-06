@@ -304,7 +304,7 @@ public sealed class ClanRenameRequestHandle
 
 public static class ClanApi
 {
-    public const int ApiVersion = 5;
+    public const int ApiVersion = 6;
 
     private const float RenameTimeoutSeconds = 15f;
     private static readonly object PendingLock = new();
@@ -343,6 +343,67 @@ public static class ClanApi
     /// This event is not sent to clients. Nonfatal subscriber failures do not prevent chat delivery.
     /// </summary>
     public static event Action<string, long, string, string, string, string>? ServerChatAccepted;
+
+    /// <summary>
+    /// Formats one server-accepted clan chat line on the receiving client, before it
+    /// enters the dock's history. Arguments: clan ID, authenticated routed peer ID
+    /// (not character player ID), sanitized body, and a synchronous replacement setter.
+    /// Local integrations own any rich markup they supply. Late setters and nonfatal
+    /// subscriber failures are ignored. This does not change channel or delivery.
+    /// </summary>
+    public static event Action<string, long, string, Action<string>>? ClientChatFormatting;
+
+    /// <summary>The client's currently synchronized effective chat clan, or empty.</summary>
+    public static string ChatClanId => _initialized && Current.IsReady ? Current.EffectiveClanId : "";
+
+    /// <summary>
+    /// Checks a routed peer against the current client's effective online roster,
+    /// using platform/character identity, never display name. This is a replicated
+    /// client view, not a new server-authoritative authorization transaction.
+    /// </summary>
+    public static bool CanShareChatWithPeer(string clanId, long peerId)
+    {
+        if (peerId == 0 || string.IsNullOrEmpty(clanId) || clanId != ChatClanId || ZNet.instance == null) return false;
+        ClanClientSnapshot snapshot = ClanRpc.CurrentSnapshot;
+        if (snapshot.ClanId != clanId) return false;
+        foreach (ZNet.PlayerInfo info in ZNet.instance.GetPlayerList())
+        {
+            if (info.m_characterID.IsNone() || info.m_characterID.UserID != peerId) continue;
+            ClanPlayerRef player = ClanIdentity.FromPlayerInfo(info);
+            // The roster fallback is only for an unloaded character ZDO. A known
+            // different character on the same platform must not inherit permission.
+            if (!player.IsValid && !ClanIdentity.TryMatchRosterPlayer(info, snapshot.Roster, out player)) return false;
+            return snapshot.Roster.Any(member => member.Id == player.Id && member.IsOnline);
+        }
+        return false;
+    }
+
+    internal static string FormatClientChat(string clanId, long senderPeerId, string body)
+    {
+        Action<string, long, string, Action<string>>? subscribers = ClientChatFormatting;
+        if (subscribers == null || clanId.Length == 0 || clanId != ChatClanId || senderPeerId == 0) return body;
+        string sanitizedBody = body;
+        foreach (Action<string, long, string, Action<string>> subscriber in subscribers.GetInvocationList())
+        {
+            string? replacement = null;
+            bool active = true;
+            try
+            {
+                subscriber(clanId, senderPeerId, sanitizedBody, value =>
+                {
+                    if (active && !string.IsNullOrEmpty(value) && value.Length <= 8192) replacement = value;
+                });
+                if (replacement != null) body = replacement;
+            }
+            catch (Exception exception) when (IsNonFatalChatSubscriberException(exception))
+            {
+                try { ClanPlugin.ClanLogger.LogWarning("Clan API client chat formatter failed; keeping the chat line."); }
+                catch (Exception loggingException) when (IsNonFatalChatSubscriberException(loggingException)) { }
+            }
+            finally { active = false; }
+        }
+        return body;
+    }
 
     /// <summary>
     /// Resolves the canonical platform-and-character identity against the authoritative server
@@ -402,6 +463,7 @@ public static class ClanApi
     internal static void Dispose()
     {
         ServerChatAccepted = null;
+        ClientChatFormatting = null;
         if (!_initialized)
         {
             return;

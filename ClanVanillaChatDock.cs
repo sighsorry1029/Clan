@@ -3269,10 +3269,11 @@ internal static class ClanVanillaChatDock
         AddVanillaLine(cleanStatus, ChatLineKind.System);
     }
 
-    private static void OnClanChatReceived(string senderName, string message)
+    private static void OnClanChatReceived(ClanRpc.ChatMessage message)
     {
+        string body = ClanApi.FormatClientChat(message.ClanId, message.SenderPeerId, Clean(message.Text));
         AddVanillaLine(
-            $"<color=orange>{Clean(senderName)}</color>: <color=#{ColorUtility.ToHtmlStringRGBA(ClanUiFactory.GetClanColor())}>{Clean(message)}</color>",
+            $"<color=orange>{Clean(message.SenderName)}</color>: <color=#{ColorUtility.ToHtmlStringRGBA(ClanUiFactory.GetClanColor())}>{body}</color>",
             ChatLineKind.Clan);
     }
 
