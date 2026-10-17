@@ -37,7 +37,8 @@ internal enum ClanRequestType
     UpdateClanProfile = 16,
     RequestDirectory = 17,
     RenameClan = 18,
-    RequestHud = 19
+    RequestHud = 19,
+    InviteToGroup = 20
 }
 
 internal enum ClanOperationResultCode
@@ -872,6 +873,7 @@ internal sealed class ClanMember
 {
     public ClanPlayerRef Player;
     public ClanRole Role = ClanRole.Member;
+    public long JoinOrder;
     public float LastClanChatTime = float.NegativeInfinity;
     public float LastClanPingTime = float.NegativeInfinity;
 }
@@ -961,6 +963,10 @@ internal sealed class ClanRequest
                 ClanDataRules.WriteClanId(package, ClanId);
                 ClanDataRules.WritePlayerKey(package, TargetId, "target player key");
                 return;
+            case ClanRequestType.InviteToGroup:
+                ClanDataRules.WriteOptionalClanId(package, ClanId);
+                ClanDataRules.WritePlayerKey(package, TargetId, "target player key");
+                return;
             case ClanRequestType.Apply:
                 ClanDataRules.WriteClanId(package, ClanId);
                 return;
@@ -1041,6 +1047,10 @@ internal sealed class ClanRequest
             case ClanRequestType.KickPlayer:
             case ClanRequestType.TransferLeadership:
                 request.ClanId = ClanDataRules.ReadClanId(package);
+                request.TargetId = ClanDataRules.ReadPlayerKey(package, "target player key");
+                break;
+            case ClanRequestType.InviteToGroup:
+                request.ClanId = ClanDataRules.ReadOptionalClanId(package);
                 request.TargetId = ClanDataRules.ReadPlayerKey(package, "target player key");
                 break;
             case ClanRequestType.Apply:
@@ -1314,6 +1324,8 @@ internal sealed class ClanInviteSummary
 
 internal sealed class ClanClientSnapshot
 {
+    public ClanPlugin.Mode Mode;
+    public bool IsSimple => Mode == ClanPlugin.Mode.Simple;
     public string Status = "";
     public long ResponseRequestId;
     public ClanOperationResultCode ResponseResultCode;
@@ -1376,6 +1388,7 @@ internal sealed class ClanClientSnapshot
             package, Status, ClanDataRules.MaxStatusLength, "snapshot status", allowLineBreaks: true);
         package.Write(ClanDataRules.RequireOptionalRequestId(ResponseRequestId));
         package.Write((int)ClanDataRules.RequireEnum(ResponseResultCode, "operation result"));
+        package.Write((int)ClanDataRules.RequireEnum(Mode, "mode"));
         ClanDataRules.WriteOptionalClanId(package, ClanId);
         ClanDataRules.WriteOptionalClanName(package, ClanName);
         ClanDataRules.WriteClanDescription(package, ClanDescription);
@@ -1424,6 +1437,7 @@ internal sealed class ClanClientSnapshot
             ResponseResultCode = ClanDataRules.ReadEnum<ClanOperationResultCode>(
                 package,
                 "operation result"),
+            Mode = ClanDataRules.ReadEnum<ClanPlugin.Mode>(package, "mode"),
             ClanId = ClanDataRules.ReadOptionalClanId(package),
             ClanName = ClanDataRules.ReadOptionalClanName(package),
             ClanDescription = ClanDataRules.ReadClanDescription(package),

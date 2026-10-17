@@ -145,6 +145,7 @@
         <Compile Include="ClanIdentity.cs"/>
         <Compile Include="ClanRegistry.cs"/>
         <Compile Include="ClanRegistry.Persistence.cs"/>
+        <Compile Include="ClanRegistry.SimpleGroup.cs"/>
         <Compile Include="ClanRpc.cs"/>
         <Compile Include="ClanMap.cs"/>
         <Compile Include="ClanHud.cs"/>

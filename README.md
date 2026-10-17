@@ -56,7 +56,9 @@ Open the five-column emoji picker from chat to insert server-synchronized PNG or
 
 Open the Clan panel to create a clan or apply to an existing one. Open vanilla chat to select a channel, insert emoji, filter visible messages, or open the Clan panel from the attached controls.
 
-The Clan HUD is enabled by default and shows up to 10 online players. Drag its header to move it, or use the header control to collapse the player list.
+The Clan HUD starts expanded on the left side and shows up to 10 online players. Press `F7` to cycle expanded, collapsed (header only), and hidden. The shortcut works with the inventory open or closed and ignores text entry and menus/dialogs. Set `Clan HUD Toggle Shortcut` to `None` to unset it; `Clan HUD State` still controls visibility. Both settings are client-only and the state persists across sessions.
+
+Drag the HUD header to save a position, or use its arrow to switch between expanded and collapsed. `Clan HUD Position` remains visible in the configuration UI and uses normalized upper-left coordinates: X from the left and Y from the top, each from 0 to 1. Its default is `(0.015, 0.32)`; reset this setting to restore the original left-side position. Existing custom positions are preserved. Existing `Show Clan Member HUD` and `Clan HUD Player List Collapsed` settings are converted once into `Clan HUD State` and removed. An already saved new state takes precedence.
 
 ## Roles and Guest clans
 
@@ -68,6 +70,18 @@ A player may have:
 While a Guest connection is active, the Guest clan is used for clan chat, HUD, pings, shared map positions, and friendly-fire checks. The primary membership remains stored and becomes active again after leaving or being removed from the Guest clan.
 
 Accepted applications and invitations always start as `Guest`. Leaders and officers can manage eligible players from the roster; leadership transfer and clan profile management remain leader-only.
+
+## Full and Simple mode
+
+`1 - General / Mode` defaults to `Full`. Set it to `Simple` on the server to use persistent, unnamed groups and a compact members/online-player panel. The server selects the active mode when the world starts. Configuration changes take effect on the next server/world start; clients use the server's active mode regardless of their local setting.
+
+In Simple mode, invite an online, ungrouped player from the Players tab to start a group. Any member can invite, and the recipient must accept. An existing pending invitation is not overwritten. Each character can belong to one group. The group leader can remove other members or transfer leadership; there are no Officers, Guests, applications, profiles, names or emblems to manage. Leave requires a confirmation click.
+
+Groups and invitations survive disconnects and server restarts. Disconnecting does not change the leader. When the leader explicitly leaves, leadership passes to the earliest-joined online member, or the earliest-joined remaining member if everyone is offline. The last member leaving deletes the group and its outstanding invitations. Offline members remain in the roster but receive no shared experience or quest credit.
+
+Group chat, item links, HUD, map positions/pings, friendly-fire configuration and optional Epic MMO/QuestForge sharing use the current group. Distance, identity and duplicate-report checks remain in place. The existing J/H/F7 controls and client HUD settings also work in Simple mode. Group membership does not grant Clan-based ward or portal permissions.
+
+Full clan data and Simple group data are stored separately. Switching modes does not convert or delete either store. Simple groups are identified by server-generated IDs; the internal storage name is that ID, not a user-editable clan name. All participants must use this same Clan build (RPC v15).
 
 ## Optional combat and quest compatibility
 
@@ -137,6 +151,7 @@ Main defaults are:
 | Setting | Default | Scope |
 | --- | --- | --- |
 | Lock Configuration | `On` | Server-synchronized |
+| Mode | `Full` (`Full` / `Simple`) | Server-selected at world start |
 | Clan Friendly Fire | `On` | Server-synchronized |
 | Share Clan Positions | `On` | Server-synchronized |
 | Clan Ping Modifier Key | `Left Shift` | Client |
@@ -144,7 +159,9 @@ Main defaults are:
 | Clan Panel Shortcut | `J` | Client |
 | Emoji Panel Shortcut | `H` | Client |
 | Chat After Send | `KeepOpen` | Client |
-| Show Clan Member HUD | `On` | Client |
+| Clan HUD State | `Expanded` (`Expanded` / `Collapsed` / `Hidden`) | Client |
+| Clan HUD Toggle Shortcut | `F7` (`None` to unset) | Client |
+| Clan HUD Position | `(0.015, 0.32)` (left side) | Client |
 
 `Clan Friendly Fire = On` allows clan-connected players to damage one another.
 
@@ -163,6 +180,7 @@ On Windows without `-savedir`, the default location is:
 | Path | Purpose |
 | --- | --- |
 | `clans.yml` | Clan registry |
+| `simple-groups.yml` | Persistent Simple groups, invitations and join order (separate format 1) |
 | `recent-players.yml` | Recent-player directory |
 | `cache/` | Shared downloaded-media cache |
 
@@ -172,6 +190,8 @@ Worlds and mod-manager profiles using the same Valheim save-data root share this
 ## Mod API
 
 `ClanApi.ApiVersion` is `6`. Server-side integrations can query authoritative primary and Guest memberships with `ResolveMemberships`, query ward access with `ResolveWardAuthorization`, and invalidate cached results through `RegistryRevision` and `RegistryChanged`.
+
+In Simple mode, these Clan membership/ward lookups resolve to no membership/authorization, and `Current`/`KnownClans` expose no clans. Mode transitions invalidate registry authorization caches. `ServerChatAccepted` remains a Full clan event and is not raised for Simple group messages.
 
 Fail closed when either lookup returns `Unavailable`.
 
@@ -190,11 +210,11 @@ API v6 adds optional receiving-client formatting through `ClientChatFormatting`:
 
 ```csharp
 Action<string, long, string, Action<string>>
-// clanId, senderRoutedPeerId, sanitizedBody, replaceBody
+// chatScopeId, senderRoutedPeerId, sanitizedBody, replaceBody
 ```
 
 The server supplies the authenticated routed peer ID; it is **not** the persistent character player ID used by `ServerChatAccepted`. Formatting runs once before a received line enters the dock history. Each subscriber receives the original sanitized body. Call `replaceBody` synchronously with bounded rich text owned by your integration; invalid/late replacements and nonfatal subscriber failures retain the readable line. With multiple valid replacements, the last subscriber wins. Subscribe once and unsubscribe when the integration stops. Existing server events and delivery policy are unchanged.
 
-`ChatClanId` exposes the synchronized effective clan. `CanShareChatWithPeer(clanId, routedPeerId)` checks that client's current online roster using platform/character identity, including Guest precedence. It is a replicated client check and can lag a server-side membership change; it is not an authoritative server query or a recall mechanism for already delivered data.
+`ChatClanId` is the legacy name for the synchronized chat scope: the effective clan in Full mode (Guest first), or the group in Simple mode. It is not a Clan permission. `CanShareChatWithPeer(chatScopeId, routedPeerId)` checks that client's current online roster using platform/character identity. It is a replicated client check and can lag a server-side membership change; it is not an authoritative server query or a recall mechanism for already delivered data.
 
-InventorySlots uses this optional API for hover item tooltips and middle-click pinning in Clan chat. Neither mod requires the other. Clan without the integration displays the readable item label. **Server and clients must update Clan together:** the authenticated chat identity uses RPC protocol v14, which is not wire-compatible with v13. The save format is unchanged.
+InventorySlots uses this optional API for hover item tooltips and middle-click pinning in clan/group chat. Neither mod requires the other. Clan without the integration displays the readable item label. **Server and clients must update Clan together:** active-mode snapshots and group invitations use RPC protocol v15, which is not wire-compatible with v14. Full clan save format 6 is unchanged.

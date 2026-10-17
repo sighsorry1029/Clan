@@ -11,6 +11,7 @@ namespace Clan;
 internal static partial class ClanRegistry
 {
     private const int SaveFormatVersion = 6;
+    private static int ActiveSaveFormatVersion => ServerMode == ClanPlugin.Mode.Simple ? 1 : SaveFormatVersion;
     private const int MaximumSaveBytes = 64 * 1024 * 1024;
 
     private static readonly UTF8Encoding StrictUtf8 = new(
@@ -44,7 +45,8 @@ internal static partial class ClanRegistry
 
     private static string ResolveSaveFile()
     {
-        return Path.Combine(ClanPlugin.DataDirectory, "clans.yml");
+        return Path.Combine(ClanPlugin.DataDirectory,
+            ServerMode == ClanPlugin.Mode.Simple ? "simple-groups.yml" : "clans.yml");
     }
 
     private static RegistryData Load(string saveFile)
@@ -170,11 +172,11 @@ internal static partial class ClanRegistry
         {
             throw new InvalidDataException("Clan save is empty.");
         }
-        if (document.FormatVersion != SaveFormatVersion)
+        if (document.FormatVersion != ActiveSaveFormatVersion)
         {
             throw new InvalidDataException(
                 $"Save format version {document.FormatVersion} is unsupported; " +
-                $"only version {SaveFormatVersion} is accepted.");
+                $"only version {ActiveSaveFormatVersion} is accepted.");
         }
         if (document.Clans == null)
         {
@@ -287,6 +289,7 @@ internal static partial class ClanRegistry
             data.PendingInvitesByTarget.Add(invite.Target.Id, invite);
         }
 
+        if (ServerMode == ClanPlugin.Mode.Simple) ValidateSimpleGroups(data);
         return data;
     }
 
@@ -352,8 +355,11 @@ internal static partial class ClanRegistry
             clan.Members.Add(player.Id, new ClanMember
             {
                 Player = player,
-                Role = role
+                Role = role,
+                JoinOrder = serializedMember.JoinOrder ?? 0
             });
+            if (ServerMode == ClanPlugin.Mode.Full && serializedMember.JoinOrder != null)
+                throw new InvalidDataException("Group join order is not valid in a Full clan save.");
         }
 
         if (leaderCount != 1)
@@ -558,7 +564,7 @@ internal static partial class ClanRegistry
             throw;
         }
 
-        if (wardAuthorizationChanged)
+        if (wardAuthorizationChanged && ServerMode == ClanPlugin.Mode.Full)
         {
             ClanApi.NotifyRegistryChanged();
         }
@@ -723,7 +729,7 @@ internal static partial class ClanRegistry
         List<YamlInviteDto?> pendingInvites = new();
         YamlRegistryDocument document = new()
         {
-            FormatVersion = SaveFormatVersion,
+            FormatVersion = ActiveSaveFormatVersion,
             Clans = clans,
             PendingInvites = pendingInvites
         };
@@ -816,7 +822,8 @@ internal static partial class ClanRegistry
             members.Add(new YamlMemberDto
             {
                 Player = CreatePlayerDto(member.Player, "clan member"),
-                Role = FormatRole(role)
+                Role = FormatRole(role),
+                JoinOrder = ServerMode == ClanPlugin.Mode.Simple ? member.JoinOrder : null
             });
         }
         if (leaderCount != 1)
@@ -1052,6 +1059,10 @@ internal static partial class ClanRegistry
 
         [YamlMember(Alias = "role", ApplyNamingConventions = false, Order = 2)]
         public string? Role { get; set; }
+
+        [YamlMember(Alias = "join_order", ApplyNamingConventions = false, Order = 3,
+            DefaultValuesHandling = DefaultValuesHandling.OmitNull)]
+        public long? JoinOrder { get; set; }
     }
 
     private sealed class YamlApplicationDto

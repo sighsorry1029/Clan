@@ -128,11 +128,18 @@ namespace Clan
     public class Config<T> { public T Value; public Config(T v) { Value=v; } }
     public static class ClanPlugin
     {
+        public enum Mode { Full, Simple }
         public static Config<bool> ShareEpicMmoExperience=new Config<bool>(true), ShareQuestForgeKills=new Config<bool>(true);
         public static Config<float> QuestForgeShareRange=new Config<float>(70);
         public static Log ClanLogger=new Log();
     }
     public class Log { public void LogWarning(string message) { } }
+    public static class ClanRegistry
+    {
+        public static ClanPlugin.Mode ServerMode;
+        public static System.Collections.Generic.Dictionary<long,string> Groups=new System.Collections.Generic.Dictionary<long,string>();
+        public static string ResolveSocialGroup(ClanPlayerRef p) => p.IsValid && Groups.TryGetValue(p.CharacterPlayerId,out var group) ? group : "";
+    }
     public static class ToggleExtensions { public static bool IsOn(this bool v) => v; }
     public static class ClanIdentity
     {
@@ -184,6 +191,7 @@ namespace Clan
         }
         private static ZNetPeer Setup()
         {
+            ClanRegistry.ServerMode=ClanPlugin.Mode.Full;ClanRegistry.Groups.Clear();
             ClanGroupSharing.ResetSession(); ClanRpc.Pins.Clear(); ClanApi.Memberships.Clear();
             EpicMmoCompat.Awards.Clear(); QuestForgeCompat.Credits.Clear();
             EpicMmoCompat.IsReady=QuestForgeCompat.IsReady=true;
@@ -295,6 +303,19 @@ namespace Clan
             Check(!(bool)accept.Invoke(cache,new object[]{new ZDOID(100,4097),2f}),"fresh death cache cannot exceed capacity");
             Check(!(bool)accept.Invoke(cache,new object[]{new ZDOID(100,1),2f}),"capacity pressure cannot evict replay protection");
             Check((bool)accept.Invoke(cache,new object[]{new ZDOID(100,4097),122f}),"expired death IDs release bounded capacity");
+            killer=Setup();ClanRegistry.ServerMode=ClanPlugin.Mode.Simple;
+            ClanRegistry.Groups[20]="G";ClanRegistry.Groups[40]="G";ClanRegistry.Groups[50]="G";
+            ClanRegistry.Groups[10]="Other";ClanRegistry.Groups[30]="Other";
+            killer.m_rpc.Receive(Request,Epic(1));
+            Check(EpicMmoCompat.Awards.Count==0,"Simple group ignores same Full clan on host");
+            Check(ZNet.instance.Peers[2].m_rpc.Sent.Count==1 && ZNet.instance.Peers[3].m_rpc.Sent.Count==1,"Simple members with different Full clans receive XP");
+            Check(ZNet.instance.Peers[1].m_rpc.Sent.Count==0,"Full Guest in same clan but different group excluded");
+            ClanRegistry.Groups.Remove(40);killer.m_rpc.Receive(Request,Epic(2));
+            Check(ZNet.instance.Peers[2].m_rpc.Sent.Count==1 && ZNet.instance.Peers[3].m_rpc.Sent.Count==2,"Departed group member no longer receives XP");
+            owner=ZNet.instance.Peers[1];owner.m_rpc.Receive(Request,Kill(1));
+            Check(QuestForgeCompat.Credits.Count==0 && owner.m_rpc.Sent.Count==0 && ZNet.instance.Peers[3].m_rpc.Sent.Count==3,"Quest credit selects killer's Simple group, not owner's Full clan/group");
+            owner.m_rpc.Receive(Request,Kill(2));
+            Check(ZNet.instance.Peers[3].m_rpc.Sent.Count==3,"Simple quest death replay rejected");
             return "PASS: "+_checks+" production group-sharing transport/eligibility checks (controlled substitutes; no Unity run).";
         }
     }

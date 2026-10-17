@@ -35,6 +35,8 @@ internal static partial class ClanRegistry
 
     public static void Init()
     {
+        _modeSession = null;
+        _serverMode = ClanPlugin.Mode.Full;
         _loadedSaveFile = null;
         LastPositionUpdateByPlayer.Clear();
         AnnouncedOnlinePlayerIds.Clear();
@@ -147,7 +149,11 @@ internal static partial class ClanRegistry
                 });
                 return;
             }
-            if (request.Type == ClanRequestType.RenameClan)
+            if (ServerMode == ClanPlugin.Mode.Simple && isRegistryWriteRequest)
+            {
+                status = HandleSimpleRequest(actor, request);
+            }
+            else if (request.Type == ClanRequestType.RenameClan)
             {
                 OperationOutcome outcome = RenameClan(
                     actor,
@@ -285,6 +291,7 @@ internal static partial class ClanRegistry
     {
         ClanClientSnapshot snapshot = new()
         {
+            Mode = ServerMode,
             Status = status,
             ResponseRequestId = responseRequestId,
             ResponseResultCode = responseResultCode
@@ -301,7 +308,7 @@ internal static partial class ClanRegistry
             primaryClan.Members.TryGetValue(player.Id, out ClanMember primaryMember))
         {
             snapshot.PrimaryClanId = primaryClan.ClanId;
-            snapshot.PrimaryClanName = primaryClan.Name;
+            snapshot.PrimaryClanName = snapshot.IsSimple ? "Group" : primaryClan.Name;
             snapshot.PrimaryRole = primaryMember.Role;
         }
 
@@ -316,7 +323,7 @@ internal static partial class ClanRegistry
         if (activeClan != null)
         {
             snapshot.ClanId = activeClan.ClanId;
-            snapshot.ClanName = activeClan.Name;
+            snapshot.ClanName = snapshot.IsSimple ? "Group" : activeClan.Name;
             snapshot.ClanDescription = activeClan.Description;
             snapshot.ClanEmblemKey = activeClan.EmblemKey;
             if (activeClan.Members.TryGetValue(player.Id, out ClanMember selfMember))
@@ -359,7 +366,7 @@ internal static partial class ClanRegistry
             {
                 InviteId = invite.InviteId,
                 ClanId = invitingClan.ClanId,
-                ClanName = invitingClan.Name,
+                ClanName = snapshot.IsSimple ? "Group" : invitingClan.Name,
                 FromName = invite.FromName
             };
         }
@@ -877,6 +884,8 @@ internal static partial class ClanRegistry
         }
 
         EnsureLoaded();
+        if (ServerMode == ClanPlugin.Mode.Simple)
+            return BuildSimpleDirectory(viewer, requestId, status);
         ClanState? viewerPrimaryClan = FindPrimaryClan(viewer);
         ClanState? viewerGuestClan = FindGuestClan(viewer);
         ClanState? viewerApplicationClan = viewerGuestClan == null
@@ -1069,6 +1078,8 @@ internal static partial class ClanRegistry
         }
 
         ClanPlayerRef player = CreateIntegrationPlayerRef(platformId, characterPlayerId);
+        if (ServerMode == ClanPlugin.Mode.Simple)
+            return ClanWardAuthorizationResolution.ResolvedNoAuthorization;
         if (!player.IsValid)
         {
             return ClanWardAuthorizationResolution.ResolvedNoAuthorization;
@@ -1123,6 +1134,8 @@ internal static partial class ClanRegistry
             {
                 return ClanMembershipResolution.Unavailable;
             }
+            if (ServerMode == ClanPlugin.Mode.Simple)
+                return ClanMembershipResolution.Resolved;
 
             if (!TryResolveIndexedMembership(
                     player,
@@ -2055,7 +2068,8 @@ internal static partial class ClanRegistry
         // HandleRequest already authenticated this peer/host character. Capture the
         // routed identity before integration callbacks can change registry state.
         long senderPeerId = peer?.m_uid ?? ZNet.GetUID();
-        ClanApi.NotifyServerChatAccepted(actor, acceptedClanId, clan.Name, message);
+        if (ServerMode == ClanPlugin.Mode.Full)
+            ClanApi.NotifyServerChatAccepted(actor, acceptedClanId, clan.Name, message);
         // A subscriber can synchronously replace the registry. Deliver to the current
         // members of the accepted clan, even if the sender changed clans in the callback.
         if (ClansById.TryGetValue(acceptedClanId, out ClanState currentClan))

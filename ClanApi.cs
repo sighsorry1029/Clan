@@ -345,16 +345,19 @@ public static class ClanApi
     public static event Action<string, long, string, string, string, string>? ServerChatAccepted;
 
     /// <summary>
-    /// Formats one server-accepted clan chat line on the receiving client, before it
-    /// enters the dock's history. Arguments: clan ID, authenticated routed peer ID
+    /// Formats one server-accepted clan/group chat line on the receiving client, before it
+    /// enters the dock's history. Arguments: chat scope ID, authenticated routed peer ID
     /// (not character player ID), sanitized body, and a synchronous replacement setter.
     /// Local integrations own any rich markup they supply. Late setters and nonfatal
     /// subscriber failures are ignored. This does not change channel or delivery.
     /// </summary>
     public static event Action<string, long, string, Action<string>>? ClientChatFormatting;
 
-    /// <summary>The client's currently synchronized effective chat clan, or empty.</summary>
-    public static string ChatClanId => _initialized && Current.IsReady ? Current.EffectiveClanId : "";
+    /// <summary>
+    /// The synchronized chat scope (Full clan or Simple group), or empty.
+    /// The legacy property name does not imply ward/portal Clan membership.
+    /// </summary>
+    public static string ChatClanId => _initialized && Current.IsReady ? ClanRpc.CurrentSnapshot.ClanId : "";
 
     /// <summary>
     /// Checks a routed peer against the current client's effective online roster,
@@ -753,6 +756,9 @@ public static class ClanApi
 
     private static ClanLocalSnapshot CreateLocalSnapshot(ClanClientSnapshot source)
     {
+        if (source.IsSimple)
+            return new ClanLocalSnapshot(ClanRpc.IsIdentityReady, "", "", null, "", "", null, null,
+                Array.Empty<ClanMemberInfo>());
         List<ClanMemberInfo> members = source.Roster
             .Select(member => new ClanMemberInfo(member))
             .ToList();
@@ -786,6 +792,7 @@ public static class ClanApi
 
     private static IReadOnlyList<ClanInfo> CreateDirectory(ClanDirectorySnapshot source)
     {
+        if (ClanRpc.CurrentSnapshot.IsSimple) return NoClans;
         List<ClanInfo> clans = source.PublicClans
             .Select(clan => new ClanInfo(
                 clan.ClanId,

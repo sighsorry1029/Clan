@@ -218,6 +218,8 @@ internal static class ClanGroupSharing
 
     private static string EffectiveClan(ClanPlayerRef player)
     {
+        if (ClanRegistry.ServerMode == ClanPlugin.Mode.Simple)
+            return ClanRegistry.ResolveSocialGroup(player);
         if (!player.IsValid || ClanApi.ResolveMemberships(player.PlatformId, player.CharacterPlayerId,
                 out string primary, out _, out string guest, out _) != ClanMembershipResolution.Resolved)
             return "";

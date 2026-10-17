@@ -35,7 +35,7 @@ internal static class ClanRpc
     private const int MutationBudgetPruneThreshold = 256;
     private const int InitialSnapshotRetryCount = 20;
     private const float InitialSnapshotRetryIntervalSeconds = 0.5f;
-    private const string ProtocolVersion = "v14";
+    private const string ProtocolVersion = "v15";
     private static readonly string DirectoryTruncatedStatus =
         ClanLocalization.EncodeStatus("clan_status_directory_truncated");
 
@@ -332,6 +332,7 @@ internal static class ClanRpc
 
     public static void SendSnapshot(ZNetPeer? peer, ClanClientSnapshot snapshot)
     {
+        snapshot.Mode = ClanRegistry.ServerMode;
         ZPackage response = new();
         response.Write((int)ClanResponseType.Snapshot);
         snapshot.Write(response);
@@ -782,6 +783,7 @@ internal static class ClanRpc
         ClanClientSnapshot source,
         ClanClientSnapshot target)
     {
+        target.Mode = source.Mode;
         target.PrimaryClanId = source.PrimaryClanId;
         target.PrimaryClanName = source.PrimaryClanName;
         target.PrimaryRole = source.PrimaryRole;
@@ -1154,6 +1156,7 @@ internal static class ClanRpc
     {
         private static void Postfix()
         {
+            ClanRegistry.BeginSession();
             ResetSession();
         }
     }

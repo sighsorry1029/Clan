@@ -216,7 +216,7 @@ namespace $testNamespace
             if (ThrowOnWarning) throw new InvalidOperationException("broken log sink");
         }
     }
-    internal static class ClanPlugin { public static readonly SmokeLogger ClanLogger = new(); }
+    internal static class ClanPlugin { public enum Mode { Full, Simple } public static readonly SmokeLogger ClanLogger = new(); }
     public static class ClanApi
     {
         $eventDeclaration
@@ -230,6 +230,7 @@ namespace $testNamespace
     }
     internal static class ClanRegistry
     {
+        internal static ClanPlugin.Mode ServerMode = ClanPlugin.Mode.Full;
         $chatInterval
         private static Dictionary<string, ClanState> ClansById = new(StringComparer.Ordinal);
         private static Dictionary<string, ClanState> ClansByName = new(StringComparer.OrdinalIgnoreCase);
@@ -320,7 +321,7 @@ namespace $testNamespace
             ClanRegistry.LocalDispatchCount = 0;
             ClanRegistry.Actor = new ClanPlayerRef("Steam_76561198000000000", 123L, "Accepted player");
             ClanState clan = new();
-            clan.Members.Add(ClanRegistry.Actor.Id, new ClanMember { Player = ClanRegistry.Actor, Role = ClanRole.Leader });
+            clan.Members.Add(ClanRegistry.Actor.Id, new ClanMember { Player = ClanRegistry.Actor, Role = ClanRole.Leader, JoinOrder = 1 });
             ClanRegistry.ReplaceState(clan);
             return clan;
         }

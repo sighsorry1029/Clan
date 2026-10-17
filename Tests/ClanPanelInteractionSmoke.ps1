@@ -85,6 +85,8 @@ namespace $testNamespace
     public sealed class Invite { public string InviteId = ""; }
     public sealed class ClanClientSnapshot
     {
+        public int Mode;
+        public bool IsSimple => Mode == 1;
         public Invite? Invite;
         public string ClanId = "clan", PrimaryClanId = "clan", GuestClanId = "";
         public string OwnApplicationClanId = "", ClanName = "Before";
@@ -138,7 +140,7 @@ namespace $testNamespace
         private static long _editorSubmissionRequestId;
         private static string _draftName = "", _draftDescription = "", _draftEmblemKey = "";
         private static string _editorError = "";
-        private static float _emblemScrollPosition, _clanScrollPosition, _directoryRefreshAt;
+        private static float _emblemScrollPosition, _clanScrollPosition, _directoryRefreshAt, _rightScrollPosition;
         private static ClanClientSnapshot _snapshot = new();
         private static ClanDirectorySnapshot _directory = new();
         private static PanelTab _tab;
@@ -155,7 +157,7 @@ namespace $testNamespace
         // Only the changed/unchanged result is needed by the production refresh flow.
         // Full production comparison and Unity view construction belong to game tests.
         private static bool HasSameSnapshotPresentation(ClanClientSnapshot a, ClanClientSnapshot b)
-            => a.ClanName == b.ClanName;
+            => a.ClanName == b.ClanName && a.Mode == b.Mode && a.Invite?.InviteId == b.Invite?.InviteId;
         private static bool HasSameDirectoryPresentation(ClanDirectorySnapshot a, ClanDirectorySnapshot b)
             => a.PresentationVersion == b.PresentationVersion;
         private static void ClearConfirmation() { }
@@ -370,6 +372,12 @@ namespace $testNamespace
             Check(_editorOpen && IsEditorSubmissionPending && _draftName == "Typed name" &&
                   _clanRowsDirty && _peopleRowsDirty && IsOpen,
                   "View-reference cleanup must not consume logical, pending, dirty or root state");
+            Reset();_editorOpen=false;_rightScrollPosition=0.2f;
+            RefreshSnapshot(new ClanClientSnapshot { Mode=1, Invite=new Invite { InviteId="group-invite" } });
+            Check(_rebuilds==1 && _rightScrollPosition==1f,"Server mode switches panel and reveals Simple invitation");
+            _rebuilds=0;_rightScrollPosition=0.1f;
+            RefreshSnapshot(new ClanClientSnapshot { Mode=1, Invite=new Invite { InviteId="new-invite" } });
+            Check(_rebuilds==0 && _peopleRowsDirty && _rightScrollPosition==1f,"New Simple invitation refreshes existing list at top");
             return "PASS: " + _checks + " production-linked panel interaction checks (UI/RPC stubs; game execution still required).";
         }
     }

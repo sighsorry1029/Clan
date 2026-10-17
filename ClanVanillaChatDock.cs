@@ -891,7 +891,7 @@ internal static class ClanVanillaChatDock
         _clanButtonDockRect = BuildRailButtonDock(
             persistentParent,
             "ClanDockClan",
-            ClanLocalization.Text("chat_button_clan"),
+            ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_title" : "chat_button_clan")),
             ToggleClanPanelFromDock,
             out _clanPanelButton);
         _clanPanelButtonLabel =
@@ -941,7 +941,7 @@ internal static class ClanVanillaChatDock
         AddChannelButton(
             dock.transform,
             Channel.Clan,
-            ClanLocalization.Text("chat_channel_clan"),
+            ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_chat" : "chat_channel_clan")),
             ClanChatButtonWidth);
         _whisperButton = AddChannelButton(
             dock.transform,
@@ -2639,9 +2639,9 @@ internal static class ClanVanillaChatDock
         return _chatViewMode switch
         {
             ChatViewMode.Clan => (
-                ClanLocalization.Text("chat_filter_clan"),
-                ClanLocalization.Text("chat_filter_tooltip_clan"),
-                ClanLocalization.Text("chat_filter_view_clan")),
+                ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_title" : "chat_filter_clan")),
+                ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_filter_tooltip" : "chat_filter_tooltip_clan")),
+                ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_title" : "chat_filter_view_clan"))),
             ChatViewMode.Local => (
                 ClanLocalization.Text("chat_filter_local"),
                 ClanLocalization.Text("chat_filter_tooltip_local"),
@@ -2951,6 +2951,10 @@ internal static class ClanVanillaChatDock
 
     private static void RefreshUi(ClanClientSnapshot snapshot)
     {
+        SetButtonLabel(_clanPanelButton, ClanLocalization.Text(snapshot.IsSimple ? "group_title" : "chat_button_clan"));
+        if (ChannelButtons.TryGetValue(Channel.Clan, out Button clanChannel))
+            SetButtonLabel(clanChannel, ClanLocalization.Text(snapshot.IsSimple ? "group_chat" : "chat_channel_clan"));
+        RefreshClanPanelTooltip();
         NormalizeUiState(snapshot);
         RefreshButtonStates();
         ClanPanelController.RefreshSnapshot(snapshot);
@@ -3071,7 +3075,7 @@ internal static class ClanVanillaChatDock
                 Channel.Say => ClanLocalization.Text("chat_placeholder_say"),
                 Channel.Shout => ClanLocalization.Text("chat_placeholder_shout"),
                 Channel.Whisper => ClanLocalization.Text("chat_placeholder_whisper"),
-                Channel.Clan => ClanLocalization.Text("chat_placeholder_clan"),
+                Channel.Clan => ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_message" : "chat_placeholder_clan")),
                 _ => ClanLocalization.Text("chat_placeholder_default")
             };
             placeholder.text = ClanLocalization.Format(
@@ -3236,8 +3240,8 @@ internal static class ClanVanillaChatDock
                 _clanPanelButton,
                 ClanLocalization.Text(
                     closing
-                        ? "clan_panel_tooltip_click_close"
-                        : "clan_panel_tooltip_click_open"),
+                        ? (ClanRpc.CurrentSnapshot.IsSimple ? "group_panel_click_close" : "clan_panel_tooltip_click_close")
+                        : (ClanRpc.CurrentSnapshot.IsSimple ? "group_panel_click_open" : "clan_panel_tooltip_click_open")),
                 placement: ClanTooltipPlacement.LeftOfTarget);
             return;
         }
@@ -3251,8 +3255,8 @@ internal static class ClanVanillaChatDock
             _clanPanelButton,
             ClanLocalization.Format(
                 closing
-                    ? "clan_panel_tooltip_press_close"
-                    : "clan_panel_tooltip_press_open",
+                    ? (ClanRpc.CurrentSnapshot.IsSimple ? "group_panel_press_close" : "clan_panel_tooltip_press_close")
+                    : (ClanRpc.CurrentSnapshot.IsSimple ? "group_panel_press_open" : "clan_panel_tooltip_press_open"),
                 shortcutLabel),
             richText: true,
             placement: ClanTooltipPlacement.LeftOfTarget);
@@ -3289,7 +3293,7 @@ internal static class ClanVanillaChatDock
         try
         {
             ((Terminal)chat).AddString(
-                $"<color=#66d9c8>[{ClanLocalization.Text("chat_clan_tag")}]</color> {message}");
+                $"<color=#66d9c8>[{ClanLocalization.Text((ClanRpc.CurrentSnapshot.IsSimple ? "group_title" : "chat_clan_tag"))}]</color> {message}");
         }
         finally
         {

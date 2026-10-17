@@ -268,7 +268,7 @@ internal static class ClanMap
         }
 
         string text = ClanLocalization.Format(
-            "clan_map_ping_hint",
+            ClanRpc.CurrentSnapshot.IsSimple ? "group_map_ping_hint" : "clan_map_ping_hint",
             FormatHintShortcut(shortcut));
         if (!string.Equals(_clanPingHintLabel.text, text, StringComparison.Ordinal))
         {

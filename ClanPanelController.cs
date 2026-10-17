@@ -51,10 +51,10 @@ internal static class ClanPanelController
         private void OnDisable() => _dragging = false;
     }
 
-    private const float PanelWidth = 790f;
+    private static float PanelWidth => _snapshot.IsSimple ? 428f : 790f;
     private const float PanelHeight = 520f;
     private const float LegacyPanelTransformScale = 2f;
-    private const float PreferredPanelScreenWidth =
+    private static float PreferredPanelScreenWidth =>
         PanelWidth * LegacyPanelTransformScale;
     private const float PreferredPanelScreenHeight =
         PanelHeight * LegacyPanelTransformScale;
@@ -469,6 +469,7 @@ internal static class ClanPanelController
     public static void RefreshSnapshot(ClanClientSnapshot snapshot)
     {
         ClanClientSnapshot next = snapshot ?? new ClanClientSnapshot();
+        bool modeChanged = _snapshot.Mode != next.Mode;
         string previousInviteId = _snapshot.Invite?.InviteId ?? "";
         string nextInviteId = next.Invite?.InviteId ?? "";
         bool newInviteReceived =
@@ -498,6 +499,7 @@ internal static class ClanPanelController
         _snapshot = next;
         if (newInviteReceived)
         {
+            if (next.IsSimple) _rightScrollPosition = 1f;
             _clanScrollPosition = 1f;
             _resetClanScrollOnNextPopulate = true;
         }
@@ -543,7 +545,7 @@ internal static class ClanPanelController
         }
 
         bool editorClosed = editorWasOpen && !_editorOpen;
-        if (IsOpen && editorClosed && !_editorOpen)
+        if (IsOpen && (modeChanged || (editorClosed && !_editorOpen)))
         {
             RebuildView();
         }
@@ -584,7 +586,8 @@ internal static class ClanPanelController
         ClanClientSnapshot left,
         ClanClientSnapshot right)
     {
-        return StringComparer.Ordinal.Equals(left.ClanId, right.ClanId) &&
+        return left.Mode == right.Mode &&
+               StringComparer.Ordinal.Equals(left.ClanId, right.ClanId) &&
                StringComparer.Ordinal.Equals(left.PrimaryClanId, right.PrimaryClanId) &&
                StringComparer.Ordinal.Equals(left.PrimaryClanName, right.PrimaryClanName) &&
                left.PrimaryRole == right.PrimaryRole &&
@@ -722,8 +725,21 @@ internal static class ClanPanelController
         _peopleRowsDirty = false;
         _directoryLoadingAtLastBuild = IsDirectoryLoading;
 
-        BuildHeader(_root.transform);
-        BuildOverview(_root.transform);
+        if (_rootRect != null && _rootRect.rect.width != PanelWidth)
+        {
+            _rootRect.sizeDelta = new Vector2(PanelWidth, PanelHeight);
+            _positionValid = false;
+        }
+        if (_snapshot.IsSimple)
+        {
+            _editorOpen = false;
+            BuildSimpleHeader(_root.transform);
+        }
+        else
+        {
+            BuildHeader(_root.transform);
+            BuildOverview(_root.transform);
+        }
         BuildPeoplePane(_root.transform);
         if (_editorOpen)
         {
@@ -747,6 +763,55 @@ internal static class ClanPanelController
         _selectedEmblemButton = null;
         _editorErrorBanner = null;
         _editorErrorLabel = null;
+    }
+
+    private static void BuildSimpleHeader(Transform parent)
+    {
+        CreateLabel(parent, ClanLocalization.Text("group_title"), 16f, 480f, 190f, 28f,
+            19, TextAnchor.MiddleLeft, ClanUiFactory.GetClanColor());
+        CreateButton(parent, "×", Close, PanelWidth - 48f, 478f, 32f, 30f, ButtonColor, 18);
+        _membersTabButton = CreateButton(parent, ClanLocalization.Text("panel_tab_members"),
+            () => SelectTab(PanelTab.Members), 12f, 438f, 96f, 32f, ButtonColor, 12);
+        _membersTabButtonLabel = _membersTabButton.GetComponentInChildren<Text>(true);
+        _playersTabButton = CreateButton(parent, ClanLocalization.Text("group_online_players"),
+            () => SelectTab(PanelTab.Players), 114f, 438f, 120f, 32f, ButtonColor, 12);
+        _playerSearchInput = CreateInputField(parent, "PlayerSearch", _playerSearchQuery,
+            ClanLocalization.Text("group_search_players"), 240f, 438f, 176f, 32f, 64, fontSize: 11);
+        _playerSearchInput.onValueChanged.AddListener(new UnityAction<string>(OnPlayerSearchChanged));
+        RefreshHeaderState();
+    }
+
+    private static float BuildSimpleActions(RectTransform content)
+    {
+        if (!_snapshot.IsSimple) return 6f;
+        if (_snapshot.Invite != null)
+        {
+            string inviteId = _snapshot.Invite.InviteId;
+            GameObject row = CreateTopRow(content, 6f, 40f, false);
+            CreateLabel(row.transform, ClanLocalization.Format("group_invitation", _snapshot.Invite.FromName),
+                7f, 4f, 240f, 32f, 11, TextAnchor.MiddleLeft, AccentColor);
+            CreateButton(row.transform, ClanLocalization.Text("panel_action_accept"),
+                () => SendRequest(new ClanRequest { Type = ClanRequestType.AcceptInvite, InviteId = inviteId }),
+                252f, 5f, 72f, 30f, ButtonColor, 10);
+            CreateButton(row.transform, ClanLocalization.Text("panel_action_decline"),
+                () => SendRequest(new ClanRequest { Type = ClanRequestType.DeclineInvite, InviteId = inviteId }),
+                330f, 5f, 72f, 30f, ButtonColor, 10);
+            return 50f;
+        }
+        if (_snapshot.HasClan)
+        {
+            string groupId = _snapshot.ClanId;
+            GameObject row = CreateTopRow(content, 6f, 36f, false);
+            CreateLabel(row.transform, ClanLocalization.Text("group_persistent_hint"),
+                7f, 4f, 294f, 28f, 10, TextAnchor.MiddleLeft, MutedColor);
+            CreateButton(row.transform,
+                ClanLocalization.Text(IsConfirming(ConfirmAction.Leave, groupId) ? "common_sure_question" : "panel_action_leave"),
+                () => ConfirmThen(ConfirmAction.Leave, groupId,
+                    () => SendRequest(new ClanRequest { Type = ClanRequestType.LeaveClan, ClanId = groupId })),
+                306f, 4f, 96f, 28f, DangerColor, 10);
+            return 46f;
+        }
+        return 6f;
     }
 
     private static void BuildHeader(Transform parent)
@@ -1440,14 +1505,14 @@ internal static class ClanPanelController
 
     private static void BuildPeoplePane(Transform parent)
     {
-        const float scrollHeight = 448f;
+        float scrollHeight = _snapshot.IsSimple ? 416f : 448f;
         GameObject pane = CreateRect(
             "PeoplePane",
             parent,
-            LeftPaneWidth + 8f,
+            _snapshot.IsSimple ? 8f : LeftPaneWidth + 8f,
             8f,
             RightPaneWidth,
-            456f,
+            scrollHeight + 8f,
             typeof(Image));
         pane.GetComponent<Image>().color = SectionColor;
 
@@ -1468,7 +1533,7 @@ internal static class ClanPanelController
 
     private static void PopulatePeopleRows()
     {
-        const float scrollHeight = 448f;
+        float scrollHeight = _snapshot.IsSimple ? 416f : 448f;
         ScrollRect? scroll = _peopleScroll;
         RectTransform? content = _peopleScrollContent;
         if (scroll == null || content == null)
@@ -1492,12 +1557,12 @@ internal static class ClanPanelController
     private static float BuildMembersTab(RectTransform content)
     {
         string effectiveClanId = _snapshot.ClanId;
-        float top = 6f;
+        float top = BuildSimpleActions(content);
         if (!_snapshot.HasClan)
         {
             CreateTopLabel(
                 content,
-                ClanLocalization.Text("panel_join_or_create_for_roster"),
+                ClanLocalization.Text(_snapshot.IsSimple ? "group_start_hint" : "panel_join_or_create_for_roster"),
                 8f,
                 top + 12f,
                 RightContentWidth - 16f,
@@ -1607,7 +1672,7 @@ internal static class ClanPanelController
             memberName.resizeTextMinSize = 8;
             memberName.resizeTextMaxSize = 11;
             bool canChangeRole = CanAffectMember(_snapshot, member);
-            if (canChangeRole)
+            if (canChangeRole && !_snapshot.IsSimple)
             {
                 if (_snapshot.IsLeader)
                 {
@@ -1638,8 +1703,11 @@ internal static class ClanPanelController
             {
                 CreateLabel(
                     row.transform,
-                    ClanLocalization.Role(member.Role),
-                    151f,
+                    _snapshot.IsSimple
+                        ? (member.Role == ClanRole.Leader ? ClanLocalization.Text("group_leader") + " · " : "") +
+                          ClanLocalization.Text(member.IsOnline ? "group_online" : "group_offline")
+                        : ClanLocalization.Role(member.Role),
+                    _snapshot.IsSimple ? 205f : 151f,
                     7f,
                     108f,
                     22f,
@@ -1659,7 +1727,7 @@ internal static class ClanPanelController
                     row.transform,
                     leadConfirm
                         ? ClanLocalization.Text("common_sure_question")
-                        : ClanLocalization.Role(ClanRole.Leader),
+                        : _snapshot.IsSimple ? ClanLocalization.Text("panel_action_transfer") : ClanLocalization.Role(ClanRole.Leader),
                     () => ConfirmThen(
                         ConfirmAction.TransferLeadership,
                         member.Id,
@@ -1780,13 +1848,14 @@ internal static class ClanPanelController
     private static float BuildPlayersTab(RectTransform content)
     {
         string effectiveClanId = _snapshot.ClanId;
-        float top = 6f;
+        float top = BuildSimpleActions(content);
 
         IReadOnlyList<ClanDirectoryPlayerSummary> source = _directory.Players;
         IReadOnlyList<ClanDirectoryPlayerSummary> players = source
             .Where(player =>
-                SearchMatches(player.PlayerName, _playerSearchQuery) ||
-                SearchMatches(player.ClanName, _playerSearchQuery))
+                (!_snapshot.IsSimple || player.IsOnline) &&
+                (SearchMatches(player.PlayerName, _playerSearchQuery) ||
+                 (!_snapshot.IsSimple && SearchMatches(player.ClanName, _playerSearchQuery))))
             .OrderByDescending(player => player.IsSelf)
             .ThenByDescending(player => player.CanResolveApplication)
             .ThenByDescending(player => player.IsOnline)
@@ -1797,10 +1866,10 @@ internal static class ClanPanelController
         {
             string emptyText = source.Count > 0 &&
                                !string.IsNullOrEmpty(_playerSearchQuery)
-                ? ClanLocalization.Text("panel_no_players_or_clans_match")
+                ? ClanLocalization.Text(_snapshot.IsSimple ? "group_no_players_match" : "panel_no_players_or_clans_match")
                 : IsDirectoryLoading
-                    ? ClanLocalization.Text("panel_loading_recent_players")
-                    : ClanLocalization.Text("panel_no_recent_players");
+                    ? ClanLocalization.Text(_snapshot.IsSimple ? "group_loading_players" : "panel_loading_recent_players")
+                    : ClanLocalization.Text(_snapshot.IsSimple ? "group_no_players" : "panel_no_recent_players");
             CreateTopLabel(
                 content,
                 emptyText,
@@ -1834,7 +1903,7 @@ internal static class ClanPanelController
 
             Text clanState = CreateLabel(
                 row.transform,
-                DirectoryStateText(player),
+                _snapshot.IsSimple ? "" : DirectoryStateText(player),
                 151f,
                 10f,
                 111f,
@@ -1860,7 +1929,7 @@ internal static class ClanPanelController
             lastSeen.resizeTextMinSize = 8;
             lastSeen.resizeTextMaxSize = 10;
 
-            if (_snapshot.CanModerate && player.CanInvite)
+            if ((_snapshot.IsSimple || _snapshot.CanModerate) && player.CanInvite)
             {
                 Button invite = CreateButton(
                     row.transform,
@@ -1868,7 +1937,7 @@ internal static class ClanPanelController
                     () => SendRequest(
                         new ClanRequest
                         {
-                            Type = ClanRequestType.Invite,
+                            Type = _snapshot.IsSimple ? ClanRequestType.InviteToGroup : ClanRequestType.Invite,
                             ClanId = effectiveClanId,
                             TargetId = player.PlayerId
                         }),
@@ -2617,6 +2686,7 @@ internal static class ClanPanelController
 
     private static bool CanAffectMember(ClanClientSnapshot snapshot, ClanPlayerSummary member)
     {
+        if (snapshot.IsSimple) return snapshot.IsLeader && !member.IsSelf && member.Role == ClanRole.Member;
         return snapshot.CanModerate &&
                !member.IsSelf &&
                ClanDataRules.GetRolePower(snapshot.SelfRole) >

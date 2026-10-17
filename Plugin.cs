@@ -19,7 +19,7 @@ namespace Clan;
 public sealed class ClanPlugin : BaseUnityPlugin
 {
     public const string ModName = "Clan";
-    public const string ModVersion = "1.1.4";
+    public const string ModVersion = "1.1.5";
     public const string Author = "sighsorry";
     public const string ModGUID = $"{Author}.{ModName}";
 
@@ -32,6 +32,7 @@ public sealed class ClanPlugin : BaseUnityPlugin
         Path.Combine(Paths.ConfigPath, ModName);
 
     internal static ConfigEntry<Toggle> ServerConfigLocked = null!;
+    internal static ConfigEntry<Mode> ConfiguredMode = null!;
     internal static ConfigEntry<KeyboardShortcut> ClanPingModifierKey = null!;
     internal static ConfigEntry<Toggle> ShareClanPositions = null!;
     internal static ConfigEntry<Toggle> ClanFriendlyFire = null!;
@@ -42,8 +43,8 @@ public sealed class ClanPlugin : BaseUnityPlugin
     internal static ConfigEntry<Toggle> ShowResetSpawnButton = null!;
     internal static ConfigEntry<Toggle> ShowDieButton = null!;
     internal static ConfigEntry<ChatSubmitMode> ChatAfterSend = null!;
-    internal static ConfigEntry<Toggle> ShowClanHud = null!;
-    internal static ConfigEntry<Toggle> ClanHudPlayerListCollapsed = null!;
+    internal static ConfigEntry<HudDisplayState> ClanHudState = null!;
+    internal static ConfigEntry<KeyboardShortcut> ClanHudToggleShortcut = null!;
     internal static ConfigEntry<Vector2> ClanHudPosition = null!;
     internal static ConfigEntry<Toggle> ShareEpicMmoExperience = null!;
     internal static ConfigEntry<Toggle> ShareQuestForgeKills = null!;
@@ -75,16 +76,28 @@ public sealed class ClanPlugin : BaseUnityPlugin
         Off = 0
     }
 
+    public enum Mode
+    {
+        Full,
+        Simple
+    }
+
     public enum ChatSubmitMode
     {
         CloseAfterSend = 0,
         KeepOpen = 1
     }
 
+    public enum HudDisplayState
+    {
+        Expanded,
+        Collapsed,
+        Hidden
+    }
+
     private sealed class ConfigurationManagerAttributes
     {
         public int? Order;
-        public bool? Browsable;
     }
 
     private void Awake()
@@ -123,6 +136,10 @@ public sealed class ClanPlugin : BaseUnityPlugin
                     null,
                     new ConfigurationManagerAttributes { Order = 4 }));
             ConfigSync.AddLockingConfigEntry(ServerConfigLocked);
+
+            ConfiguredMode = ConfigEntry(
+                "1 - General", "Mode", Mode.Full,
+                "Full provides clans. Simple provides persistent unnamed groups. The server selects the mode when the world starts; changes require a server/world restart.");
 
             ClanFriendlyFire = ConfigEntry(
                 "1 - General",
@@ -194,22 +211,31 @@ public sealed class ClanPlugin : BaseUnityPlugin
                 ChatSubmitMode.KeepOpen,
                 "Controls the chat input after sending a message. CloseAfterSend restores Valheim's default behavior; KeepOpen immediately focuses the chat input again.",
                 synchronizedSetting: false);
-            ShowClanHud = ConfigEntry("2 - UI", "Show Clan Member HUD", Toggle.On, "If on, shows a compact clan member HUD.", synchronizedSetting: false);
-            ClanHudPlayerListCollapsed = ConfigEntry(
+            HudDisplayState initialHudState = ReadInitialHudState(Config);
+            ClanHudState = ConfigEntry(
                 "2 - UI",
-                "Clan HUD Player List Collapsed",
-                Toggle.Off,
-                new ConfigDescription(
-                    "Stores whether the Clan HUD player list is collapsed.",
-                    null,
-                    new ConfigurationManagerAttributes { Browsable = false }),
+                "Clan HUD State",
+                HudDisplayState.Expanded,
+                "Expanded shows the header and members; Collapsed shows only the header; Hidden hides the HUD. Changes apply immediately. The shortcut and header arrow update this same saved setting.",
+                synchronizedSetting: false);
+            ClanHudState.Value = initialHudState;
+            ClanHudToggleShortcut = ConfigEntry(
+                "2 - UI",
+                "Clan HUD Toggle Shortcut",
+                new KeyboardShortcut(KeyCode.F7),
+                "Cycles Expanded -> Collapsed -> Hidden -> Expanded during gameplay, with inventory open or closed. Ignored while typing or using menus/dialogs. Set the main key to None to disable the shortcut; Clan HUD State remains configurable.",
                 synchronizedSetting: false);
             ClanHudPosition = ConfigEntry(
                 "2 - UI",
                 "Clan HUD Position",
-                new Vector2(0.015f, 0.32f),
-                "Normalized safe-area position of the Clan HUD's upper-left corner. Drag the Clan header to update it.",
+                ClanHud.DefaultNormalizedPosition,
+                "Normalized safe-area position of the Clan HUD's upper-left corner (X from left, Y from top, each 0 to 1). Drag the header to save a position; reset this setting to restore the default left-side position. Existing saved coordinates are preserved.",
                 synchronizedSetting: false);
+            // Retire the previous unreleased automatic-position default, without moving custom positions.
+            if (ClanHudPosition.Value == new Vector2(-1f, -1f))
+            {
+                ClanHudPosition.Value = ClanHud.DefaultNormalizedPosition;
+            }
 
             ShareEpicMmoExperience = ConfigEntry(
                 "3 - Compatibility", "Share Epic MMO Experience", Toggle.On,
@@ -228,6 +254,27 @@ public sealed class ClanPlugin : BaseUnityPlugin
         {
             Config.SaveOnConfigSet = saveOnSet;
         }
+    }
+
+    private static HudDisplayState ReadInitialHudState(ConfigFile config)
+    {
+        // Consume saved entries through BepInEx's parser without private config access.
+        // The typed setting below keeps Expanded as its reset default after migration.
+        ConfigEntry<string> saved = config.Bind("2 - UI", "Clan HUD State", "");
+        ConfigEntry<Toggle> visible = config.Bind("2 - UI", "Show Clan Member HUD", Toggle.On);
+        ConfigEntry<Toggle> collapsed = config.Bind("2 - UI", "Clan HUD Player List Collapsed", Toggle.Off);
+        config.Remove(saved.Definition);
+        config.Remove(visible.Definition);
+        config.Remove(collapsed.Definition);
+        if (saved.Value.Length != 0)
+        {
+            return Enum.TryParse(saved.Value, true, out HudDisplayState state) &&
+                   Enum.IsDefined(typeof(HudDisplayState), state)
+                ? state
+                : HudDisplayState.Expanded;
+        }
+        return !visible.Value.IsOn() ? HudDisplayState.Hidden :
+            collapsed.Value.IsOn() ? HudDisplayState.Collapsed : HudDisplayState.Expanded;
     }
 
     private void OnDestroy()

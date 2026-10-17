@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using HarmonyLib;
+using TMPro;
 
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -35,8 +36,7 @@ internal static class ClanHud
     private const float SafeAreaGap = 6f;
     private const float HeaderDragThresholdPixels = 5f;
 
-    private static readonly Vector2 DefaultNormalizedPosition =
-        new(0.015f, 0.32f);
+    internal static readonly Vector2 DefaultNormalizedPosition = new(0.015f, 0.32f);
     private static readonly Color HeaderToggleColor =
         new(1f, 0.52f, 0.16f, 0.72f);
     private static readonly Color HeaderToggleHoverColor =
@@ -66,6 +66,7 @@ internal static class ClanHud
     private static Image? _collapseIcon;
     private static HudRowView[] _rows = Array.Empty<HudRowView>();
     private static float _nextRequestTime;
+    private static int _lastShortcutFrame = -1;
     private static string _displayedClanId = "";
     private static int _lastScreenWidth;
     private static int _lastScreenHeight;
@@ -113,9 +114,7 @@ internal static class ClanHud
         ClanRpc.SnapshotChanged += OnSnapshotChanged;
         ClanRpc.HudSnapshotChanged += OnHudSnapshotChanged;
         ClanPlugin.ClanHudPosition.SettingChanged += OnHudPositionChanged;
-        ClanPlugin.ClanHudPlayerListCollapsed.SettingChanged +=
-            OnPlayerListCollapsedChanged;
-        ClanPlugin.ShowClanHud.SettingChanged += OnShowHudChanged;
+        ClanPlugin.ClanHudState.SettingChanged += OnHudStateChanged;
         ClanLocalization.LanguageChanged += OnLanguageChanged;
         Rebuild();
     }
@@ -125,9 +124,7 @@ internal static class ClanHud
         ClanRpc.SnapshotChanged -= OnSnapshotChanged;
         ClanRpc.HudSnapshotChanged -= OnHudSnapshotChanged;
         ClanPlugin.ClanHudPosition.SettingChanged -= OnHudPositionChanged;
-        ClanPlugin.ClanHudPlayerListCollapsed.SettingChanged -=
-            OnPlayerListCollapsedChanged;
-        ClanPlugin.ShowClanHud.SettingChanged -= OnShowHudChanged;
+        ClanPlugin.ClanHudState.SettingChanged -= OnHudStateChanged;
         ClanLocalization.LanguageChanged -= OnLanguageChanged;
         _pointerMode = HudPointerMode.None;
         _restoreChatFocusAfterPointer = false;
@@ -147,6 +144,7 @@ internal static class ClanHud
         _collapseIcon = null;
         _rows = Array.Empty<HudRowView>();
         _nextRequestTime = 0f;
+        _lastShortcutFrame = -1;
         _displayedClanId = "";
         _lastScreenWidth = 0;
         _lastScreenHeight = 0;
@@ -162,6 +160,7 @@ internal static class ClanHud
 
     public static void Tick()
     {
+        HandleToggleShortcut();
         Transform? hudParent = GetHudParent();
         if (hudParent == null)
         {
@@ -242,7 +241,7 @@ internal static class ClanHud
                Player.m_localPlayer != null &&
                hudParent != null &&
                hudParent.gameObject.activeInHierarchy &&
-               ClanPlugin.ShowClanHud.Value.IsOn() &&
+               ClanPlugin.ClanHudState.Value != ClanPlugin.HudDisplayState.Hidden &&
                snapshot.HasClan;
     }
 
@@ -319,7 +318,7 @@ internal static class ClanHud
 
         if (_headerClanName != null)
         {
-            _headerClanName.text = ClanLocalization.Format(
+            _headerClanName.text = snapshot.IsSimple ? ClanLocalization.Text("group_title") : ClanLocalization.Format(
                 "clan_hud_header",
                 ClanUiFactory.CleanSingleLine(snapshot.ClanName));
         }
@@ -407,7 +406,8 @@ internal static class ClanHud
             !StringComparer.Ordinal.Equals(row.PlayerId, player.PlayerId);
         row.Root.SetActive(true);
         row.PlayerId = player.PlayerId;
-        row.Label.text = ClanLocalization.Format(
+        row.Label.text = ClanRpc.CurrentSnapshot.IsSimple
+            ? ClanUiFactory.CleanSingleLine(rosterPlayer.Name) : ClanLocalization.Format(
             "clan_hud_player",
             ClanLocalization.Role(rosterPlayer.Role),
             ClanUiFactory.CleanSingleLine(rosterPlayer.Name));
@@ -614,13 +614,13 @@ internal static class ClanHud
         _headerClanName = CreateText(
             header.transform,
             ClanLocalization.Text("clan_hud_title"),
-            24,
+            19,
             TextAnchor.MiddleLeft,
             HeaderNameColor,
             bold: true);
         _headerClanName.resizeTextForBestFit = true;
-        _headerClanName.resizeTextMinSize = 18;
-        _headerClanName.resizeTextMaxSize = 24;
+        _headerClanName.resizeTextMinSize = 14;
+        _headerClanName.resizeTextMaxSize = 19;
         SetTopLeftRect(
             _headerClanName.rectTransform,
             0f,
@@ -948,35 +948,81 @@ internal static class ClanHud
         }
     }
 
-    private static void OnPlayerListCollapsedChanged(object sender, EventArgs args)
+    private static void OnHudStateChanged(object sender, EventArgs args)
     {
         _ = sender;
         _ = args;
+        CancelPointerInteraction(saveDrag: true, restoreChatFocus: true);
         _nextRequestTime = 0f;
         RefreshCollapseButton();
-        Refresh();
-    }
-
-    private static void OnShowHudChanged(object sender, EventArgs args)
-    {
-        _ = sender;
-        _ = args;
-        _nextRequestTime = 0f;
         Refresh();
         ApplyConfiguredPosition();
     }
 
     private static bool IsPlayerListCollapsed()
     {
-        return ClanPlugin.ClanHudPlayerListCollapsed.Value.IsOn();
+        return ClanPlugin.ClanHudState.Value == ClanPlugin.HudDisplayState.Collapsed;
     }
 
     private static void TogglePlayerListCollapsed()
     {
-        ClanPlugin.ClanHudPlayerListCollapsed.Value =
+        ClanPlugin.ClanHudState.Value =
             IsPlayerListCollapsed()
-                ? ClanPlugin.Toggle.Off
-                : ClanPlugin.Toggle.On;
+                ? ClanPlugin.HudDisplayState.Expanded
+                : ClanPlugin.HudDisplayState.Collapsed;
+    }
+
+    private static void HandleToggleShortcut()
+    {
+        if (_lastShortcutFrame == Time.frameCount ||
+            !ClanPlugin.ClanHudToggleShortcut.Value.IsKeyDown() ||
+            IsToggleShortcutBlocked())
+        {
+            return;
+        }
+
+        _lastShortcutFrame = Time.frameCount;
+        ClanPlugin.ClanHudState.Value = ClanPlugin.ClanHudState.Value switch
+        {
+            ClanPlugin.HudDisplayState.Expanded => ClanPlugin.HudDisplayState.Collapsed,
+            ClanPlugin.HudDisplayState.Collapsed => ClanPlugin.HudDisplayState.Hidden,
+            _ => ClanPlugin.HudDisplayState.Expanded
+        };
+    }
+
+    private static bool IsToggleShortcutBlocked()
+    {
+        Player? player = Player.m_localPlayer;
+        // This must also restore a hidden/not-yet-created HUD. Inventory itself is allowed.
+        if (ZNet.instance == null || ZNet.instance.IsDedicated() || player == null ||
+            player.IsDead() || player.IsTeleporting() || player.InCutscene() ||
+            (Game.instance != null && (Game.instance.WaitingForRespawn() || Game.instance.IsShuttingDown())) ||
+            (Hud.instance != null && Hud.instance.m_loadingScreen != null &&
+             Hud.instance.m_loadingScreen.gameObject.activeInHierarchy) ||
+            DemoMode.Enabled || Console.IsVisible() || TextInput.IsVisible() ||
+            Menu.IsVisible() || Minimap.IsOpen() || Minimap.InTextInput() || StoreGui.IsVisible() ||
+            UnifiedPopup.WasVisibleThisFrame() || PlayerCustomizaton.IsBarberGuiVisible() ||
+            Hud.IsPieceSelectionVisible() || Hud.InRadial() ||
+            (ReportUser.instance != null && ReportUser.instance.IsReportUserWindowActive()) ||
+            (Chat.instance != null && Chat.instance.HasFocus()) || ClanPanelController.OwnsFocusedTextInput)
+        {
+            return true;
+        }
+
+        InventoryGui? inventory = InventoryGui.instance;
+        if (inventory != null && InventoryGui.IsVisible() &&
+            ((inventory.m_splitDialog != null && inventory.m_splitDialog.IsActive) ||
+             (inventory.m_variantDialog != null && inventory.m_variantDialog.gameObject.activeInHierarchy) ||
+             inventory.IsSkillsPanelOpen || inventory.IsTextPanelOpen ||
+             inventory.IsTrophisPanelOpen || inventory.IsAchievementsPanelOpen))
+        {
+            return true;
+        }
+
+        GameObject? selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+        return selected != null &&
+               (selected.GetComponentInParent<TMP_InputField>() != null ||
+                selected.GetComponentInParent<InputField>() != null);
     }
 
     private static void RefreshCollapseButton()
