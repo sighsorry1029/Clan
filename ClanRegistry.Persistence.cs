@@ -502,13 +502,7 @@ internal static partial class ClanRegistry
         target.Description = ClanDataRules.RequireClanDescription(description);
         target.EmblemKey = ClanDataRules.RequireClanEmblemKey(emblemKey);
 
-        byte[] bytes = SerializeSave(document);
-        if (bytes.Length > MaximumSaveBytes)
-        {
-            throw new InvalidDataException(
-                $"Clan save exceeds the {MaximumSaveBytes}-byte limit.");
-        }
-        RegistryData candidate = ParseSave(bytes);
+        byte[] bytes = SerializeValidatedSave(document, out RegistryData candidate);
         PreserveRuntimeMemberState(candidate);
 
         try
@@ -545,16 +539,7 @@ internal static partial class ClanRegistry
                 ClanDataRules.MaxInvites,
                 "invite");
 
-            YamlRegistryDocument document = CreateSaveDocument();
-            byte[] bytes = SerializeSave(document);
-            if (bytes.Length > MaximumSaveBytes)
-            {
-                throw new InvalidDataException(
-                    $"Clan save exceeds the {MaximumSaveBytes}-byte limit.");
-            }
-
-            // Never replace a known-good save with output that this exact reader cannot consume.
-            _ = ParseSave(bytes);
+            byte[] bytes = SerializeValidatedSave(CreateSaveDocument(), out _);
             WriteAtomically(saveFile, bytes);
             _directoryInvalidationPending = true;
         }
@@ -759,7 +744,7 @@ internal static partial class ClanRegistry
         return document;
     }
 
-    private static byte[] SerializeSave(YamlRegistryDocument document)
+    private static byte[] SerializeValidatedSave(YamlRegistryDocument document, out RegistryData candidate)
     {
         string yaml = YamlSerializer.Serialize(document)
             .Replace("\r\n", "\n")
@@ -768,7 +753,15 @@ internal static partial class ClanRegistry
         {
             yaml += "\n";
         }
-        return StrictUtf8.GetBytes(yaml);
+        byte[] bytes = StrictUtf8.GetBytes(yaml);
+        if (bytes.Length > MaximumSaveBytes)
+        {
+            throw new InvalidDataException(
+                $"Clan save exceeds the {MaximumSaveBytes}-byte limit.");
+        }
+        // Never replace a known-good save with output that this exact reader cannot consume.
+        candidate = ParseSave(bytes);
+        return bytes;
     }
 
     private static YamlClanDto CreateClanDto(ClanState clan)

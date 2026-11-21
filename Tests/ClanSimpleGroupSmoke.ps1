@@ -153,7 +153,23 @@ namespace Clan {
             Check(full.IsLeader && !full.IsSimple,"Full create unchanged");
             Send(a,new ClanRequest{Type=ClanRequestType.Invite,ClanId=full.ClanId,TargetId=b.Id}); Accept(b);
             Check(Snapshot(b).SelfRole==ClanRole.Guest,"Full invite remains Guest");
-            string fullPath=Path.Combine(dir,"clans.yml");byte[] fullBytes=File.ReadAllBytes(fullPath);
+            string fullPath = Path.Combine(dir, "clans.yml");
+            byte[] beforeEdit = File.ReadAllBytes(fullPath);
+            int beforeNotify = ClanApi.WardNotifications;
+            var edit = new ClanRequest { Type = ClanRequestType.UpdateClanProfile, ClanId = full.ClanId,
+                ClanName = "Renamed", Description = "Updated profile" };
+            using (var locked = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                Send(a, edit);
+            }
+            Check(Snapshot(a).ClanName == "Original" && File.ReadAllBytes(fullPath).SequenceEqual(beforeEdit)
+                && ClanApi.WardNotifications == beforeNotify, "Failed profile edit keeps the prior save and skips notification");
+            Send(a, edit);
+            Check(Snapshot(b).ClanName == "Renamed" && ClanApi.WardNotifications == beforeNotify + 1,
+                "Successful profile edit publishes the new name to the roster");
+            Restart(ClanPlugin.Mode.Full);
+            Check(Snapshot(a).ClanId == full.ClanId && Snapshot(a).ClanDescription == "Updated profile"
+                && Snapshot(b).SelfRole == ClanRole.Guest, "Committed profile and membership survive a reload");
+            byte[] fullBytes = File.ReadAllBytes(fullPath);
             Check(!File.ReadAllText(fullPath).Contains("join_order") && File.ReadAllText(fullPath).Contains("format_version: 6"),"Full format unchanged");
             Restart(ClanPlugin.Mode.Simple);
             int simpleNotifications=ClanApi.WardNotifications;

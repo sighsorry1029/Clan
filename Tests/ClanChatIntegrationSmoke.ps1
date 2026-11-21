@@ -100,7 +100,7 @@ if ([regex]::Matches($registrySource, 'ClanApi\.NotifyServerChatAccepted\(').Cou
     throw 'Accepted chat must have exactly one registry event emission site.'
 }
 Assert-SourceOrder (Get-SourceBlock $persistenceSource 'private static ClanState CommitClanProfile(') @(
-    'RegistryData candidate = ParseSave(bytes);',
+    'SerializeValidatedSave(document, out RegistryData candidate);',
     'PreserveRuntimeMemberState(candidate);',
     'WriteAtomically(saveFile, bytes);',
     'SwapState(candidate);',
