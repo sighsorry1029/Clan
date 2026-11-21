@@ -142,7 +142,6 @@ internal static class ClanVanillaChatDock
     private static int _appliedChatSortingOrder;
     private static CanvasGroup? _clanButtonDockCanvasGroup;
     private static bool? _clanButtonDockInteractive;
-    private static bool _canResizeChatPanel;
     private static GameObject? _emojiTray;
     private static RectTransform? _emojiContent;
     private static Button? _clanPanelButton;
@@ -554,7 +553,6 @@ internal static class ClanVanillaChatDock
         _dieButton = null;
         _pendingCommand = CommandAction.None;
         _commandConfirmationExpiresAt = 0f;
-        _canResizeChatPanel = false;
         _isChatScaleDragging = false;
         _isChatScalePointerActive = false;
         _keepResizeCursorReleasedUntil = 0f;
@@ -806,34 +804,12 @@ internal static class ClanVanillaChatDock
 
     private static RectTransform? ResolveChatPanelRect(RectTransform inputRect)
     {
-        return Chat.instance == null
-            ? null
-            : ResolveDeclaredChatContentRoot(
-                inputRect,
-                ((Terminal)Chat.instance).m_chatWindow);
-    }
-
-    private static bool CanResizeDeclaredChatWindow(
-        RectTransform inputRect,
-        RectTransform? target)
-    {
-        if (Chat.instance == null || target == null)
+        Terminal? chat = Chat.instance;
+        if (chat == null)
         {
-            return false;
+            return null;
         }
-
-        RectTransform? declaredWindow = ((Terminal)Chat.instance).m_chatWindow;
-        RectTransform? contentRoot = ResolveDeclaredChatContentRoot(
-            inputRect,
-            declaredWindow);
-        return contentRoot == target &&
-               declaredWindow != null;
-    }
-
-    private static RectTransform? ResolveDeclaredChatContentRoot(
-        RectTransform inputRect,
-        RectTransform? declaredWindow)
-    {
+        RectTransform? declaredWindow = chat.m_chatWindow;
         if (declaredWindow == null ||
             (inputRect != declaredWindow &&
              !inputRect.transform.IsChildOf(declaredWindow.transform)))
@@ -841,7 +817,7 @@ internal static class ClanVanillaChatDock
             return null;
         }
 
-        Component? output = ((Terminal)Chat.instance).m_output as Component;
+        Component? output = chat.m_output as Component;
         RectTransform? outputRect = output?.GetComponent<RectTransform>();
         if (outputRect == null ||
             (outputRect != declaredWindow &&
@@ -1150,7 +1126,7 @@ internal static class ClanVanillaChatDock
             return false;
         }
 
-        bool showResize = _chatPanelRect != null && _canResizeChatPanel;
+        bool showResize = _chatPanelRect != null;
         resize.gameObject.SetActive(showResize);
         SetEmojiTrayVisibleRows(EmojiVisibleRowCount);
 
@@ -1855,14 +1831,8 @@ internal static class ClanVanillaChatDock
     private static void RefreshChatPanelTarget(RectTransform inputRect)
     {
         RefreshChatCanvasOrder();
-        RectTransform? target = ResolveChatPanelRect(inputRect);
-        bool canResize = CanResizeDeclaredChatWindow(inputRect, target);
-        if (_chatPanelRect != target || _canResizeChatPanel != canResize)
-        {
-            _chatPanelRect = target;
-            _canResizeChatPanel = canResize;
-        }
-        RefreshChatScaleTarget(target, canResize);
+        _chatPanelRect = ResolveChatPanelRect(inputRect);
+        RefreshChatScaleTarget(_chatPanelRect);
     }
 
     private static void RefreshChatCanvasOrder()
@@ -1951,7 +1921,7 @@ internal static class ClanVanillaChatDock
         if (inputRect.gameObject.activeInHierarchy &&
             IsUsableChatPlacementBounds(liveBounds, safeArea))
         {
-            dockScale = _canResizeChatPanel && _chatScaleTarget == _chatPanelRect
+            dockScale = _chatPanelRect != null && _chatScaleTarget == _chatPanelRect
                 ? _chatScaleFactor
                 : 1f;
             _hasCachedChatInputBounds = true;
@@ -2045,7 +2015,7 @@ internal static class ClanVanillaChatDock
         float maximumScale = Mathf.Min(
             availableWidth / baseWidth,
             availableHeight / baseHeight);
-        dockScale = _canResizeChatPanel
+        dockScale = _chatPanelRect != null
             ? Mathf.Clamp(
                 Mathf.Min(configuredScale, maximumScale),
                 MinimumChatScale,
@@ -2234,9 +2204,9 @@ internal static class ClanVanillaChatDock
         }
     }
 
-    private static void RefreshChatScaleTarget(RectTransform? target, bool canResize)
+    private static void RefreshChatScaleTarget(RectTransform? target)
     {
-        if (!canResize || target == null)
+        if (target == null)
         {
             ReleaseChatScaleTarget(restoreScale: true);
             return;
@@ -2292,7 +2262,7 @@ internal static class ClanVanillaChatDock
 
     private static void BeginChatScaleDrag()
     {
-        if (_chatScaleTarget == null || !_canResizeChatPanel)
+        if (_chatScaleTarget == null || _chatPanelRect == null)
         {
             return;
         }
@@ -2304,7 +2274,7 @@ internal static class ClanVanillaChatDock
     private static void DragChatScale(Vector2 screenDelta)
     {
         RectTransform? target = _chatScaleTarget;
-        if (!_isChatScaleDragging || target == null || !_canResizeChatPanel)
+        if (!_isChatScaleDragging || target == null || _chatPanelRect == null)
         {
             return;
         }
@@ -2429,7 +2399,7 @@ internal static class ClanVanillaChatDock
     private static void ApplyClanDockScale(float? scaleOverride = null)
     {
         float factor = scaleOverride ??
-            (_canResizeChatPanel && _chatScaleTarget == _chatPanelRect
+            (_chatPanelRect != null && _chatScaleTarget == _chatPanelRect
                 ? _chatScaleFactor
                 : 1f);
         Vector3 scale = new(factor, factor, 1f);

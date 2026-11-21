@@ -72,7 +72,7 @@ $tickScaleRefresh = $tick.IndexOf('RefreshChatPanelTarget(input.GetComponent<Rec
 $inputMissingReturn = $tick.IndexOf('if (input == null)', [StringComparison]::Ordinal)
 Assert-True ($tickScaleRefresh -gt $inputMissingReturn) 'Chat scale state must refresh even while the chat input itself is closed.'
 
-$refreshScaleTarget = Get-SourceBlock $source 'private static void RefreshChatScaleTarget(RectTransform? target, bool canResize)'
+$refreshScaleTarget = Get-SourceBlock $source 'private static void RefreshChatScaleTarget('
 $inventoryGuard = $refreshScaleTarget.IndexOf('if (InventoryGui.IsVisible())', [StringComparison]::Ordinal)
 $configuredScaleApply = $refreshScaleTarget.IndexOf('SetChatScale(ClanPlugin.ClanChatWindowScale.Value);', [StringComparison]::Ordinal)
 Assert-True ($inventoryGuard -ge 0 -and $configuredScaleApply -gt $inventoryGuard -and $refreshScaleTarget.Contains('SetChatScale(MinimumChatScale);')) 'Inventory and crafting UI must temporarily restore vanilla chat scale before the configured scale is considered.'
@@ -121,6 +121,7 @@ Assert-True ($refreshTarget.Contains('RefreshChatCanvasOrder();') -and $rebuild.
 Assert-True ($destroyDock.Contains('ReleaseChatCanvasOrder();') -and $dispose.Contains('DestroyRoot();')) 'Dock teardown and plugin disposal must restore the borrowed chat Canvas order.'
 
 $canvasMethods = @(
+    'private static RectTransform? ResolveChatPanelRect(',
     'private static void RefreshChatCanvasOrder()',
     'private static void ReleaseChatCanvasOrder()'
 ) | ForEach-Object { Get-SourceBlock $source $_ }
@@ -138,23 +139,37 @@ namespace $canvasNamespace {
         public int Writes;
         public int sortingOrder { get => order; set { order = value; Writes++; } }
     }
-    public class Transform {
-        public Canvas? OwnCanvas, ParentCanvas;
-        public bool Active;
+    public class Component {
+        public RectTransform? Rect;
+        public Canvas? OwnCanvas;
         public static int Searches;
-        public T? GetComponent<T>() where T : class { Searches++; return OwnCanvas as T; }
+        public T? GetComponent<T>() where T : class { Searches++; return Rect as T ?? OwnCanvas as T; }
+    }
+    public class Transform : Component {
+        public Transform? parent;
+        public Transform transform => this;
+        public bool IsChildOf(Transform ancestor) {
+            for (Transform? node = this; node != null; node = node.parent)
+                if (node == ancestor) return true;
+            return false;
+        }
+        public Canvas? ParentCanvas;
+        public bool Active;
         public T? GetComponentInParent<T>(bool includeInactive) where T : class {
             Searches++;
             return Active || includeInactive ? (OwnCanvas ?? ParentCanvas) as T : null;
         }
     }
     public class RectTransform : Transform { }
-    public class Terminal { public RectTransform? m_chatWindow; }
+    public class Terminal { public RectTransform? m_chatWindow; public Component? m_output; }
     public class Chat : Terminal { public static Chat? instance; }
     public class InventoryGui { public static InventoryGui? instance; public Transform? m_inventoryRoot; }
     public static class Harness {
         $($canvasFields -join "`n")
         $($canvasMethods -join "`n")
+        private static RectTransform? _chatPanelRect, scaleTarget;
+        private static void RefreshChatScaleTarget(RectTransform? target) { scaleTarget = target; }
+        $refreshTarget
         private static int checks;
         private static void Check(bool value, string message) { if (!value) throw new Exception(message); checks++; }
         public static int Run() {
@@ -236,6 +251,26 @@ namespace $canvasNamespace {
             RefreshChatCanvasOrder();
             Check(chat.sortingOrder == 900, "Canvas order must not wrap beyond Unity's signed 16-bit range");
             ReleaseChatCanvasOrder();
+            InventoryGui.instance = null;
+            var panel = new RectTransform { parent = window };
+            var input = new RectTransform { parent = panel };
+            var output = new RectTransform { parent = panel };
+            Chat.instance = new Chat { m_chatWindow = window, m_output = new Component { Rect = output } };
+            searches = Component.Searches;
+            RefreshChatPanelTarget(input);
+            Check(scaleTarget == panel && Component.Searches == searches + 1, "Resolve the shared panel with one output lookup");
+            output.parent = window;
+            RefreshChatPanelTarget(input);
+            Check(scaleTarget == window, "Reparented output selects the declared window as common ancestor");
+            output.parent = null;
+            RefreshChatPanelTarget(input);
+            Check(scaleTarget == null, "Output outside the window releases the scale target");
+            output.parent = panel;
+            RefreshChatPanelTarget(new RectTransform());
+            Check(scaleTarget == null, "Input outside the window cannot resize it");
+            Chat.instance.m_output = null;
+            RefreshChatPanelTarget(input);
+            Check(scaleTarget == null, "Missing output cannot acquire a scale target");
             return checks;
         }
     }
@@ -243,4 +278,4 @@ namespace $canvasNamespace {
 "@
 $canvasType = ([System.Management.Automation.PSTypeName]"$canvasNamespace.Harness").Type
 $canvasChecks = $canvasType.GetMethod('Run').Invoke($null, @())
-Write-Host "PASS: chat footer scaling, independent UI-readiness shortcuts and $canvasChecks borrowed Canvas-order checks passed."
+Write-Host "PASS: chat footer scaling, independent UI-readiness shortcuts and $canvasChecks Canvas-order and resize-target checks passed."
