@@ -6,16 +6,7 @@
 param()
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-function Block([string]$source, [string]$declaration) {
-    $start = $source.IndexOf($declaration, [StringComparison]::Ordinal)
-    if ($start -lt 0) { throw "Missing declaration: $declaration" }
-    $open = $source.IndexOf('{', $start); $depth = 0
-    for ($i = $open; $i -lt $source.Length; $i++) {
-        if ($source[$i] -eq '{') { $depth++ }
-        if ($source[$i] -eq '}') { $depth--; if ($depth -eq 0) { return $source.Substring($start, $i-$start+1) } }
-    }
-    throw "Unclosed declaration: $declaration"
-}
+. (Join-Path $PSScriptRoot 'Get-SourceBlock.ps1')
 function Wrap([string]$source) { 'namespace Clan {' + $source.Replace('namespace Clan;', '') + "`n}" }
 $registry = Get-Content -LiteralPath (Join-Path $root 'ClanRegistry.cs') -Raw
 $start = $registry.IndexOf('    public static ClanHudSnapshot? BuildHudSnapshotFor(')
@@ -34,9 +25,9 @@ $persistence = Get-Content -LiteralPath (Join-Path $root 'ClanRegistry.Persisten
 $groups = Get-Content -LiteralPath (Join-Path $root 'ClanRegistry.SimpleGroup.cs') -Raw
 $api = Get-Content -LiteralPath (Join-Path $root 'ClanApi.cs') -Raw
 $apiTypes = $api.Substring(0, $api.IndexOf('public enum ClanRenameResultCode'))
-$apiMethods = (Block $api 'private static ClanLocalSnapshot CreateLocalSnapshot(').Replace('private static', 'internal static')
-$apiMethods += (Block $api 'private static IReadOnlyList<ClanInfo> CreateDirectory(').Replace('private static', 'internal static')
-$apiMethods += Block $api 'public static bool CanShareChatWithPeer('
+$apiMethods = (Get-SourceBlock $api 'private static ClanLocalSnapshot CreateLocalSnapshot(').Replace('private static', 'internal static')
+$apiMethods += (Get-SourceBlock $api 'private static IReadOnlyList<ClanInfo> CreateDirectory(').Replace('private static', 'internal static')
+$apiMethods += Get-SourceBlock $api 'public static bool CanShareChatWithPeer('
 $apiMethods += [regex]::Match($api, 'public static string ChatClanId =>[^;]+;').Value
 $source = '#nullable enable' + "`nusing System.Linq; using System.Collections.Generic;`n" + (Wrap $models) + (Wrap $registry) + (Wrap $persistence) + (Wrap $groups) + (Wrap $apiTypes)
 $source += "`nnamespace Clan { using System; using System.Linq; using System.Collections.Generic; using System.Collections.ObjectModel; internal static partial class ClanApi { $apiMethods } }`n"

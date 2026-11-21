@@ -10,19 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $hud = (Get-Content (Join-Path $root 'ClanHud.cs') -Raw).Replace("`r`n", "`n")
 $plugin = Get-Content (Join-Path $root 'Plugin.cs') -Raw
-function Block([string]$source, [string]$declaration) {
-    $start = $source.IndexOf($declaration, [StringComparison]::Ordinal)
-    if ($start -lt 0) { throw "Missing production declaration: $declaration" }
-    $open = $source.IndexOf('{', $start); $depth = 0
-    for ($i = $open; $i -lt $source.Length; $i++) {
-        if ($source[$i] -eq '{') { $depth++ }
-        if ($source[$i] -eq '}') {
-            $depth--
-            if ($depth -eq 0) { return $source.Substring($start, $i-$start+1) }
-        }
-    }
-    throw "Unterminated production declaration: $declaration"
-}
+. (Join-Path $PSScriptRoot 'Get-SourceBlock.ps1')
 $ns = 'ClanHudSmoke_' + [guid]::NewGuid().ToString('N')
 $methods = @(
     'private static void HandleToggleShortcut()',
@@ -34,10 +22,10 @@ $methods = @(
     'private static Vector2 SanitizeNormalizedPosition(',
     'public static void Tick()',
     "private static bool ShouldShow(`n        ClanClientSnapshot snapshot,"
-) | ForEach-Object { Block $hud $_ }
-$enum = Block $plugin 'public enum HudDisplayState'
-$key = Block $plugin 'public static bool IsKeyDown('
-$positionUpgrade = Block $plugin 'if (ClanHudPosition.Value == new Vector2(-1f, -1f))'
+) | ForEach-Object { Get-SourceBlock $hud $_ }
+$enum = Get-SourceBlock $plugin 'public enum HudDisplayState'
+$key = Get-SourceBlock $plugin 'public static bool IsKeyDown('
+$positionUpgrade = Get-SourceBlock $plugin 'if (ClanHudPosition.Value == new Vector2(-1f, -1f))'
 $defaultPosition = [regex]::Match($hud, 'internal static readonly Vector2 DefaultNormalizedPosition = [^;]+;').Value
 if (!$defaultPosition) { throw 'Missing production HUD position default' }
 foreach ($sign in @('+=', '-=')) {
@@ -241,8 +229,8 @@ $checks = $type::Run()
 
 # Test the real BepInEx parser/binder and persisted state, without loading Clan/Unity.
 Add-Type -Path $BepInExAssembly
-$migration = Block $plugin 'private static HudDisplayState ReadInitialHudState('
-$toggle = Block $plugin 'public enum Toggle'
+$migration = Get-SourceBlock $plugin 'private static HudDisplayState ReadInitialHudState('
+$toggle = Get-SourceBlock $plugin 'public enum Toggle'
 $configFixture = @"
 using System;
 using BepInEx.Configuration;

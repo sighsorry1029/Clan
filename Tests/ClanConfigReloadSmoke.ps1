@@ -4,30 +4,17 @@ param()
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Get-Content -LiteralPath (Join-Path $root 'Plugin.cs') -Raw
-function Get-Body([string]$declaration) {
-    $start = $source.IndexOf($declaration, [StringComparison]::Ordinal)
-    if ($start -lt 0) { throw "Missing $declaration" }
-    $open = $source.IndexOf('{', $start)
-    $depth = 0
-    for ($i = $open; $i -lt $source.Length; $i++) {
-        if ($source[$i] -eq '{') { $depth++ }
-        if ($source[$i] -eq '}') {
-            $depth--
-            if ($depth -eq 0) { return $source.Substring($start, $i - $start + 1) }
-        }
-    }
-    throw "Unterminated $declaration"
-}
+. (Join-Path $PSScriptRoot 'Get-SourceBlock.ps1')
 $start = $source.IndexOf('private FileSystemWatcher? _watcher;', [StringComparison]::Ordinal)
 $end = $source.IndexOf('public enum Toggle', $start, [StringComparison]::Ordinal)
 if ($start -lt 0 -or $end -lt 0) { throw 'Missing watcher fields' }
 $members = $source.Substring($start, $end - $start)
 foreach ($method in @('SetupWatcher', 'InvalidateConfigSnapshot', 'ReadConfigValues', 'ReloadPendingConfig', 'DisposeWatcher')) {
-    $members += "`n" + (Get-Body "private void $method(")
+    $members += "`n" + (Get-SourceBlock $source "private void $method(")
 }
-$members += "`n" + (Get-Body 'private static void TryShutdown(')
-if (!(Get-Body 'private void Update(').Contains('ReloadPendingConfig();')) { throw 'Missing frame pump' }
-if (!(Get-Body 'private void OnDestroy(').Contains('DisposeWatcher();')) { throw 'Missing watcher cleanup' }
+$members += "`n" + (Get-SourceBlock $source 'private static void TryShutdown(')
+if (!(Get-SourceBlock $source 'private void Update(').Contains('ReloadPendingConfig();')) { throw 'Missing frame pump' }
+if (!(Get-SourceBlock $source 'private void OnDestroy(').Contains('DisposeWatcher();')) { throw 'Missing watcher cleanup' }
 
 # Compile the actual watcher fields/methods unchanged. Filesystem events are real;
 # the dispatcher models BepInEx's queued main-thread callbacks and Config is a

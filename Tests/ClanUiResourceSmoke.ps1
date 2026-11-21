@@ -9,17 +9,8 @@ if ($source.Contains('_selectSound') -or $source.Contains('"sfx_gui_select"')) {
 if (-not $source.Contains('sfx.m_selectSfxPrefab = null;')) {
     throw 'Clan button styling must explicitly suppress the Valheim 1.0.7 pointer-selection sound.'
 }
-function Block([string]$declaration) {
-    $start=$source.IndexOf($declaration,[StringComparison]::Ordinal)
-    if($start -lt 0){throw "Missing $declaration"}
-    $open=$source.IndexOf('{',$start); $depth=0
-    for($i=$open;$i -lt $source.Length;$i++){
-        if($source[$i] -eq '{'){$depth++}
-        if($source[$i] -eq '}'){$depth--;if($depth -eq 0){return $source.Substring($start,$i-$start+1)}}
-    }
-    throw "Unclosed $declaration"
-}
-$inputStyle = Block 'internal static void ApplyInputFieldStyle('
+. (Join-Path $PSScriptRoot 'Get-SourceBlock.ps1')
+$inputStyle = Get-SourceBlock $source 'internal static void ApplyInputFieldStyle('
 if (-not $inputStyle.Contains('image.color = Color.white;')) {
     throw 'Valheim text-field sprites must use a white image tint instead of retaining the black construction fallback.'
 }
@@ -30,7 +21,7 @@ $methods=(@('internal static void Initialize()', 'internal static void Dispose()
     'internal static void Tick()',
     'private static void OnSceneLoaded(', 'private static void ReleaseResources()',
     'internal static bool PrepareResources()', 'internal static Font GetFont(',
-    'private static void AcquireGameAssets()') | ForEach-Object {Block $_}) -join "`n"
+    'private static void AcquireGameAssets()') | ForEach-Object {Get-SourceBlock $source $_}) -join "`n"
 $namespace='ClanUiResourceTest'+[guid]::NewGuid().ToString('N')
 $harness=@"
 using System;
